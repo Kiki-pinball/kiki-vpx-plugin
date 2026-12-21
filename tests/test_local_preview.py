@@ -1,6 +1,7 @@
 """Local previews may use any staged SDK; candidates need the approved, unmarked SDK."""
 import hashlib
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
@@ -131,6 +132,14 @@ class LocalPreviewTest(unittest.TestCase):
         write_sums(self.sdk)
         with self.assertRaisesRegex(ValueError, 'public pairs'):
             self.verify()
+
+    @unittest.skipUnless(os.getenv('KIKI_SDK'), 'set KIKI_SDK to check the staged runtime')
+    def test_cpu_notices_match_the_plugin_bundle(self):
+        notices = Path(os.environ['KIKI_SDK']) / 'notices/runtime-cpu-notices.json'
+        cpu = json.loads(notices.read_bytes())
+        self.assertEqual(cpu['frontends'], 'A32')
+        self.assertEqual(cpu['revision'], compose.DYNARMIC_PIN,
+                         'Review the Dynarmic pin when the public SDK changes')
 
     def test_plugin_does_not_pin_kiki(self):
         # Kiki's release lock names the plugin; the plugin must not name Kiki back.
