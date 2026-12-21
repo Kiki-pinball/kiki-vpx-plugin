@@ -1,0 +1,42 @@
+Kiki VPX plugin: license and distribution register
+================================================
+Original Kiki code and documentation are licensed under GPL-3.0-or-later.
+See licenses/README.md for the component notices shipped with the plugin.
+
+Build inputs and retained notices
+--------------------------------
+- Emulator development source: https://github.com/Kiki-pinball/kiki at the
+  commit named in each package's docs/KIKI-SOURCE.txt. Its LICENSES.txt, LICENSING.md and
+  THIRD_PARTY_COMPONENTS.md cover separate source/provenance work. Runtime
+  host ABI 3 and the device bus are interface contracts, not license grants.
+- VPX SDK: vpinball/vpinball commit
+  01908a0fbcfed59c40bb37f69bade2c36c857fe0 (10.9.0 Beta 2, revision 7328).
+  Preserve SDK header notices and licenses/VPX-SDK-LICENSE.txt in the package.
+- CEF/ANGLE: 150.0.14+g7c1aa68+chromium-150.0.7871.129. Preserve the full
+  CEF-LICENSE.txt from the selected distribution and licenses/ANGLE-LICENSE.txt
+  (ANGLE's own license, the notice its binaries require). The distribution's
+  CREDITS.html, the notices of everything in Chromium (about 20 MB), is not
+  packaged: only the two ANGLE libraries are taken from it.
+- OpenH264: optional developer oracle only; no production download or package.
+  The emulator preserves verified 2.6.0 headers, source LICENSE and provenance
+  for its comparison target. Historical binary terms remain under licenses/.
+- FFmpeg: topper codec/util archives and headers are staged from the exact
+  producing runtime build. Preserve the LGPL text, source license inventory
+  and IJG attribution. See docs/SOURCE_DELIVERY.md for rebuild materials.
+- Runtime dependencies: preserve MOPS-COPYING.LIB, SOFTFLOAT-COPYING,
+  LIBWEBP-COPYING/PATENTS/AUTHORS, Dynarmic, fmt, mcl, robin-map, Xbyak,
+  Zycore and Zydis notices from the producing sources.
+  The exact package names are enforced in cmake/verify_bundle.cmake.
+
+No games, firmware, extracted images, keys, saves, tables or downloaded binary
+dependencies are committed to this repository. Required upstream attribution
+is retained even where project presentation uses collective attribution.
+
+Primary references
+------------------
+https://www.gnu.org/licenses/gpl-3.0.html
+https://www.openh264.org/BINARY_LICENSE.txt
+https://www.openh264.org/faq.html
+https://ffmpeg.org/legal.html
+https://github.com/vpinball/vpinball
+https://bitbucket.org/chromiumembedded/cef/

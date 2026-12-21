@@ -1,0 +1,18 @@
+build/
+build-*/
+external/
+third-party/include/*
+!third-party/include/.gitkeep
+third-party/runtime-libs/*/*
+!third-party/runtime-libs/*/.gitkeep
+third-party/src/*
+third-party/static-libs/
+__pycache__/
+
+# Local working instructions and research records
+/.agents/
+/.claude/
+/.codex/
+AGENTS.md
+CLAUDE.md
+/tools/knowledge/

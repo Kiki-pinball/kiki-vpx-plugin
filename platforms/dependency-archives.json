@@ -1,0 +1,17 @@
+{
+  "cef_binary_150.0.14+g7c1aa68+chromium-150.0.7871.129_windows64_minimal.tar.bz2": {
+    "url": "https://cef-builds.spotifycdn.com/cef_binary_150.0.14%2Bg7c1aa68%2Bchromium-150.0.7871.129_windows64_minimal.tar.bz2",
+    "sha256": "175964769178a4ac498db3cf39a4e56beff42dea9827acc5c6016e411b1a9cbf",
+    "format": "tar"
+  },
+  "cef_binary_150.0.14+g7c1aa68+chromium-150.0.7871.129_macosarm64_minimal.tar.bz2": {
+    "url": "https://cef-builds.spotifycdn.com/cef_binary_150.0.14%2Bg7c1aa68%2Bchromium-150.0.7871.129_macosarm64_minimal.tar.bz2",
+    "sha256": "293048b4f49e0853f2e13394ef3d57d55da7733340e51407e38d826b8ab5a200",
+    "format": "tar"
+  },
+  "vpinball-01908a0fbcfed59c40bb37f69bade2c36c857fe0.tar.gz": {
+    "url": "https://github.com/vpinball/vpinball/archive/01908a0fbcfed59c40bb37f69bade2c36c857fe0.tar.gz",
+    "sha256": "702f27e55e60442b08ca5b453b026dc42878af4f4397ecd291b72ef475fdf95b",
+    "format": "tar"
+  }
+}

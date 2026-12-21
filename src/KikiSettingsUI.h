@@ -1,0 +1,57 @@
+// license:GPLv3+
+#pragma once
+
+#include "plugins/PagedUIPlugin.h"
+
+#include <array>
+#include <atomic>
+#include <string_view>
+#include <vector>
+
+namespace Kiki {
+
+// Settings remain host-stored under their existing Plugin.Kiki keys. This
+// optional presentation layer only changes the rows the host displays.
+class SettingsUI {
+public:
+	void Load(const MsgPluginAPI* api, unsigned int endpoint);
+	void Unload();
+	void Register(const std::vector<MsgSettingDef*>& settings, MsgSettingDef* diagnostic = nullptr);
+	void SetProjectionAvailable(bool available);
+	void SetSecondScreenAvailable(bool available);
+	void SetFastFlippersAvailable(bool available);
+	void ResetTable();
+
+private:
+	enum class Section { Game, Projection, SecondScreen, Topper, Files, Diagnostics, Count };
+	struct Entry { SettingsUI* owner; MsgSettingDef* setting; Section section; };
+	struct SectionAction { SettingsUI* owner; Section section; };
+	const MsgPluginAPI* m_msg = nullptr;
+	PagedUIPluginAPI* m_ui = nullptr;
+	unsigned int m_endpoint = 0;
+	std::vector<Entry> m_entries;
+	std::array<bool, static_cast<size_t>(Section::Count)> m_expanded { true, true, true, false, false, false };
+	std::array<SectionAction, static_cast<size_t>(Section::Count)> m_actions {};
+	std::atomic<bool> m_projectionAvailable { false };
+	std::atomic<bool> m_secondScreenAvailable { false };
+	std::atomic<bool> m_fastFlippersAvailable { false };
+
+	static Section SectionFor(std::string_view id);
+	bool Enabled(std::string_view id) const;
+	bool HasText(std::string_view id) const;
+	bool SectionAvailable(Section section) const;
+	bool Visible(const Entry& entry) const;
+	void Refresh();
+	std::vector<PagedUIItemDef> Items();
+	static unsigned int MSGPIAPI PageCount(void*);
+	static void MSGPIAPI PageInfo(void*, unsigned int, PagedUIPageInfo*);
+	static unsigned int MSGPIAPI ItemCount(void*, const char*);
+	static void MSGPIAPI GetItems(void*, const char*, PagedUIItemDef*);
+	static void MSGPIAPI ToggleSection(void*);
+	static int MSGPIAPI GetInt(void*);
+	static void MSGPIAPI SetInt(void*, int);
+	static const char* MSGPIAPI GetString(void*);
+	static void MSGPIAPI SetString(void*, const char*);
+};
+
+} // namespace Kiki

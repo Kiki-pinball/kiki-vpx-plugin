@@ -1,0 +1,284 @@
+name: build
+
+on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to main replaces a build still running for an older one.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The plugin does not pin kiki; kiki's release.lock.json names the plugin commit
+  # of a release. This CI builds against the head of kiki main, resolved once here
+  # so every job uses the same commit, and passes its runtime revision (the newest
+  # commit that changed a runtime input, which the SDK records) as expected_sdk_revision.
+  source:
+    name: Resolve plugin and kiki revisions
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.revision.outputs.sha }}
+      kiki: ${{ steps.kiki-head.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.sha }}
+          persist-credentials: false
+      - id: revision
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Read the head of kiki main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Kiki-pinball/kiki
+          ssh-key: >-
+            ${{ github.repository == 'Kiki-pinball/kiki-vpx-plugin' &&
+                github.event.repository.private && github.ref == 'refs/heads/main' &&
+                secrets.KIKI_READ_KEY || '' }}
+          ref: main
+          path: kiki-head
+          sparse-checkout: systems.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Resolve the kiki revision
+        id: kiki-head
+        run: |
+          sha=$(git -C kiki-head rev-parse HEAD)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Plugin $(git rev-parse HEAD) against kiki main $sha" >> "$GITHUB_STEP_SUMMARY"
+
+  # A header-only host policy check can run on ARM64 without building a runtime.
+  arm-diagnostics:
+    needs: source
+    name: Plugin CPU policy (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-24.04-arm","macos-15"]' || '["ubuntu-24.04-arm"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+      - name: Checkout the resolved Kiki
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Kiki-pinball/kiki
+          ssh-key: >-
+            ${{ github.repository == 'Kiki-pinball/kiki-vpx-plugin' &&
+                github.event.repository.private && github.ref == 'refs/heads/main' &&
+                secrets.KIKI_READ_KEY || '' }}
+          ref: ${{ needs.source.outputs.kiki }}
+          path: external/inputs/kiki
+          persist-credentials: false
+      - name: Check the host CPU policy
+        run: |
+          mkdir -p build
+          c++ -std=c++20 -Isrc -Iexternal/inputs/kiki/systems/spike-common/src/include tests/KikiCpuBackendTest.cpp -o build/cpu-policy
+          build/cpu-policy
+
+  build:
+    needs: source
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    # Both checkouts must keep the committed bytes before MSYS2 checks them.
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64
+            os: ubuntu-24.04
+          - platform: windows-mingw-x64
+            os: windows-latest
+
+    steps:
+      - if: startsWith(matrix.platform, 'linux')
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake git ca-certificates \
+            python3 ninja-build pkg-config bzip2 curl nasm \
+            libegl1-mesa-dev libgles2-mesa-dev libgl1-mesa-dri libavcodec-dev libavutil-dev
+
+      - if: startsWith(matrix.platform, 'windows')
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: C:\msys64\var\cache\pacman\pkg
+          key: pacman-${{ matrix.platform }}-${{ hashFiles('.github/workflows/build.yml') }}
+          restore-keys: |
+            pacman-${{ matrix.platform }}-
+
+      - if: startsWith(matrix.platform, 'windows')
+        run: |
+          /c/msys64/usr/bin/bash.exe -l -c "pacman -S --noconfirm --needed \
+            git curl tar bzip2 make \
+            mingw-w64-ucrt-x86_64-nasm \
+            mingw-w64-ucrt-x86_64-gcc \
+            mingw-w64-ucrt-x86_64-cmake \
+            mingw-w64-ucrt-x86_64-make \
+            mingw-w64-ucrt-x86_64-ninja \
+            mingw-w64-ucrt-x86_64-python"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          fetch-depth: 0
+
+      - name: Checkout the resolved Kiki
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Kiki-pinball/kiki
+          ssh-key: >-
+            ${{ github.repository == 'Kiki-pinball/kiki-vpx-plugin' &&
+                github.event.repository.private && github.ref == 'refs/heads/main' &&
+                secrets.KIKI_READ_KEY || '' }}
+          ref: ${{ needs.source.outputs.kiki }}
+          path: external/inputs/kiki
+          # SDK staging names the runtime revision, which needs the complete history.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Version
+        run: |
+          for repo in . external/inputs/kiki; do
+            git -C "$repo" config core.autocrlf false
+            changes=$(git -C "$repo" status --porcelain --untracked-files=all)
+            if [[ -n "$changes" ]]; then
+              echo "Unexpected changes in $repo:"
+              head -n 20 <<< "$changes"
+              exit 1
+            fi
+          done
+          VERSION_MAJOR=$(grep -Eo "KIKI_PLUGIN_VERSION_MAJOR\s+[0-9]+" src/KikiVersion.h | grep -Eo "[0-9]+")
+          VERSION_MINOR=$(grep -Eo "KIKI_PLUGIN_VERSION_MINOR\s+[0-9]+" src/KikiVersion.h | grep -Eo "[0-9]+")
+          VERSION_PATCH=$(grep -Eo "KIKI_PLUGIN_VERSION_PATCH\s+[0-9]+" src/KikiVersion.h | grep -Eo "[0-9]+")
+          REVISION=$(git rev-list --count HEAD)
+          test "$(git rev-parse HEAD)" = "${{ needs.source.outputs.sha }}"
+          SHA_SHORT=$(git rev-parse --short HEAD)
+          echo "ARTIFACT_NAME=kiki-vpx-plugin-${{ matrix.platform }}-${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_PATCH}-${REVISION}-${SHA_SHORT}" >> $GITHUB_ENV
+
+      # Only archive bytes are reused. Staging verifies their hashes and
+      # extracts fresh inputs; runtime source and build products are not cached.
+      - name: Cache verified dependency archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: external/${{ matrix.platform }}/archives
+          key: verified-archives-v1-${{ matrix.platform }}-${{ hashFiles('platforms/dependency-archives.json', 'tools/dependency_archive.py', 'platforms/config.sh', format('platforms/{0}/external.sh', matrix.platform)) }}
+          restore-keys: |
+            verified-archives-v1-${{ matrix.platform }}-
+
+      - name: Stage VPX dependencies, then build, test and stage the Kiki SDK
+        run: |
+          test "$(git -C external/inputs/kiki rev-parse HEAD)" = "${{ needs.source.outputs.kiki }}"
+          steps='
+            set -eo pipefail
+            bash platforms/${{ matrix.platform }}/external.sh
+            libs="$PWD/third-party/runtime-libs/${{ matrix.platform }}"
+            cd external/inputs/kiki
+            cmake -S . -B build/runtime -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+            cmake --build build/runtime --parallel
+            py=python3
+            if [[ "${{ matrix.platform }}" == windows-* ]]; then
+              py=python
+              # Runtime tests load the pinned ANGLE pair next to the runtime, as the VPX host does.
+              cp "$libs"/{libEGL,libGLESv2}.dll build/runtime/
+            fi
+            ctest --test-dir build/runtime --output-on-failure --no-tests=error
+            "$py" -B tools/stage_sdk.py --build build/runtime --output build/sdk
+            "$py" -B tools/runtime_revision.py > build/runtime-revision.txt
+          '
+          if [[ "${{ matrix.platform }}" == windows-* ]]; then
+            MSYSTEM=UCRT64 /c/msys64/usr/bin/bash.exe -l -c "cd \"$(pwd)\" && $steps"
+          else
+            export EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1
+            bash -c "$steps"
+          fi
+          grep -qx 'KIKI_ENABLE_FFMPEG_MEDIA:BOOL=ON' external/inputs/kiki/build/runtime/CMakeCache.txt
+          test -f external/inputs/kiki/build/sdk/ffmpeg/SHA256SUMS
+          sdk=$(cd external/inputs/kiki/build/sdk && pwd -P)
+          if [[ "$RUNNER_OS" == Windows ]]; then sdk=$(cygpath -m "$sdk"); fi
+          echo "KIKI_SDK=$sdk" >> "$GITHUB_ENV"
+          runtime=$(tr -d '\r\n' < external/inputs/kiki/build/runtime-revision.txt)
+          [[ "$runtime" =~ ^[0-9a-f]{40}$ ]]
+          echo "KIKI_RUNTIME_REVISION=$runtime" >> "$GITHUB_ENV"
+
+      - name: Build plugin
+        run: |
+          if [[ "${{ matrix.platform }}" == windows-* ]]; then
+            CURRENT_DIR="$(pwd)"
+            MSYSTEM=UCRT64 /c/msys64/usr/bin/bash.exe -l -c "
+              cd \"${CURRENT_DIR}\" &&
+              cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \"-DKIKI_HOST_BUILD_DIR:PATH=$KIKI_SDK\" -Dexpected_sdk_revision=$KIKI_RUNTIME_REVISION -B build &&
+              cmake --build build -- -j\$(nproc)
+            "
+          else
+            cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON "-DKIKI_HOST_BUILD_DIR:PATH=$KIKI_SDK" -Dexpected_sdk_revision=$KIKI_RUNTIME_REVISION -B build
+            cmake --build build -- -j$(nproc)
+          fi
+
+      - name: Test plugin
+        run: |
+          if [[ "${{ matrix.platform }}" == windows-* ]]; then
+            # Pass the SDK explicitly across the Git Bash to MSYS2 login boundary.
+            CURRENT_DIR="$(pwd)"
+            MSYSTEM=UCRT64 /c/msys64/usr/bin/bash.exe -l -c "
+              cd \"${CURRENT_DIR}\" &&
+              KIKI_SDK=\"$KIKI_SDK\" python -m unittest discover -s tests -p 'test_*.py' &&
+              ctest --test-dir build --output-on-failure --no-tests=error
+            "
+          else
+            python3 -m unittest discover -s tests -p 'test_*.py'
+            if [[ "${{ matrix.platform }}" == linux-* ]]; then
+              export EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1
+            fi
+            ctest --test-dir build --output-on-failure --no-tests=error
+          fi
+
+      - name: Assemble the matched release pair and notices
+        run: |
+          python -B tools/compose_bundle.py build "$KIKI_SDK" build/payload ${{ matrix.platform }}
+          cd build
+          if [[ "${{ matrix.platform }}" == windows-* ]]; then
+            cd payload && 7z a -r "../${ARTIFACT_NAME}.zip" .
+          else
+            tar czf "${ARTIFACT_NAME}.tar.gz" -C payload .
+          fi
+
+      - name: Upload unstripped runtime separately for crash diagnostics
+        if: matrix.platform == 'windows-mingw-x64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: kiki-runtime-symbols-windows-x64-${{ needs.source.outputs.kiki }}
+          path: |
+            external/inputs/kiki/build/runtime/kiki_runtime.dll
+            external/inputs/kiki/build/runtime/generated/identity.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload ${{ matrix.platform }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: build/${{ env.ARTIFACT_NAME }}.*
+          if-no-files-found: error
+          archive: false
+          retention-days: 30

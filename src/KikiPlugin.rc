@@ -1,0 +1,35 @@
+/* Version resource for the Windows plugin DLL. An executable with no
+ * version metadata at all reads as an anonymous binary to antivirus
+ * heuristics and download-reputation checks; naming the product here is
+ * distribution hygiene. Use the same generated revision as the plugin. */
+#include <winver.h>
+#include "KikiVersion.h"
+
+1 VERSIONINFO
+  FILEVERSION KIKI_PLUGIN_VERSION_MAJOR,KIKI_PLUGIN_VERSION_MINOR,KIKI_PLUGIN_VERSION_PATCH,KIKI_PLUGIN_REVISION
+  PRODUCTVERSION KIKI_PLUGIN_VERSION_MAJOR,KIKI_PLUGIN_VERSION_MINOR,KIKI_PLUGIN_VERSION_PATCH,KIKI_PLUGIN_REVISION
+  FILEFLAGSMASK 0x3fL
+  FILEFLAGS 0x0L
+  FILEOS 0x40004L
+  FILETYPE 0x2L
+  FILESUBTYPE 0x0L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "CompanyName", "Kiki Pinball\0"
+      VALUE "FileDescription", "Kiki plugin for Visual Pinball X\0"
+      VALUE "FileVersion", KIKI_PLUGIN_VERSION "-" KIKI_PLUGIN_STR(KIKI_PLUGIN_REVISION) "\0"
+      VALUE "InternalName", "kiki-plugin\0"
+      VALUE "LegalCopyright", "(c) 2026 Kiki Pinball\0"
+      VALUE "OriginalFilename", "kiki-plugin.dll\0"
+      VALUE "ProductName", "Kiki\0"
+      VALUE "ProductVersion", KIKI_PLUGIN_VERSION "-" KIKI_PLUGIN_STR(KIKI_PLUGIN_REVISION) "\0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

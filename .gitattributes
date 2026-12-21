@@ -1,0 +1,6 @@
+# Keep the verified upstream license texts byte-for-byte, including whitespace.
+licenses/GPL-3.0.txt -text -whitespace
+licenses/OPENH264-BINARY-LICENSE.txt -text -whitespace
+
+# The runtime pin is sourced by Bash on every CI platform.
+/platforms/config.sh text eol=lf

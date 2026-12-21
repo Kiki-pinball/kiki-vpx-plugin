@@ -1,0 +1,4 @@
+EXPORTS
+    KikiPluginLoad
+    KikiPluginUnload
+    KikiScorePolicyV1

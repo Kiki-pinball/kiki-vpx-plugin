@@ -1,0 +1,151 @@
+name: dev-windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: windows-mingw-x64
+    runs-on: windows-latest
+    timeout-minutes: 45
+    # Both checkouts must keep the committed bytes before MSYS2 checks them.
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+
+    steps:
+      - name: Checkout plugin main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      # The plugin does not pin kiki. This build uses the head of kiki main and
+      # passes its runtime revision (the newest commit that changed a runtime input,
+      # which the SDK records) to CMake as expected_sdk_revision.
+      - name: Checkout kiki main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Kiki-pinball/kiki
+          ssh-key: >-
+            ${{ github.repository == 'Kiki-pinball/kiki-vpx-plugin' &&
+                github.event.repository.private && github.ref == 'refs/heads/main' &&
+                secrets.KIKI_READ_KEY || '' }}
+          ref: main
+          path: external/inputs/kiki
+          # SDK staging names the runtime revision, which needs the complete history.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve source versions
+        run: |
+          for repo in . external/inputs/kiki; do
+            git -C "$repo" config core.autocrlf false
+            changes=$(git -C "$repo" status --porcelain --untracked-files=all)
+            if [[ -n "$changes" ]]; then
+              echo "Unexpected changes in $repo:"
+              head -n 20 <<< "$changes"
+              exit 1
+            fi
+          done
+          PLUGIN_SHA=$(git rev-parse HEAD)
+          PLUGIN_SHA_SHORT=$(git rev-parse --short HEAD)
+          KIKI_SOURCE_SHA=$(git -C external/inputs/kiki rev-parse HEAD)
+          KIKI_SOURCE_SHA_SHORT=$(git -C external/inputs/kiki rev-parse --short HEAD)
+          [[ "${KIKI_SOURCE_SHA}" =~ ^[0-9a-f]{40}$ ]]
+          echo "ARTIFACT_NAME=kiki-vpx-plugin-windows-mingw-x64-${PLUGIN_SHA_SHORT}-${KIKI_SOURCE_SHA_SHORT}" >> "$GITHUB_ENV"
+          echo "KIKI_SOURCE_SHA=${KIKI_SOURCE_SHA}" >> "$GITHUB_ENV"
+          {
+            echo "### Rolling Windows development build"
+            echo ""
+            echo "- Plugin main: ${PLUGIN_SHA}"
+            echo "- Kiki main: ${KIKI_SOURCE_SHA}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Set up Windows build tools
+        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
+        with:
+          msystem: UCRT64
+          release: true
+          update: false
+          cache: true
+          install: >-
+            git
+            curl
+            tar
+            bzip2
+            make
+            mingw-w64-ucrt-x86_64-nasm
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-ninja
+
+      - name: Cache verified dependency archives
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: external/windows-mingw-x64/archives
+          key: verified-archives-v1-windows-mingw-x64-${{ hashFiles('platforms/dependency-archives.json', 'tools/dependency_archive.py', 'platforms/config.sh', 'platforms/windows-mingw-x64/external.sh') }}
+          restore-keys: |
+            verified-archives-v1-windows-mingw-x64-
+
+      - name: Stage Windows dependencies, then build, test and stage the Kiki SDK
+        shell: msys2 {0}
+        run: |
+          set -eo pipefail
+          test "$(git -C external/inputs/kiki rev-parse HEAD)" = "${KIKI_SOURCE_SHA}"
+          platforms/windows-mingw-x64/external.sh
+          libs="$PWD/third-party/runtime-libs/windows-mingw-x64"
+          cd external/inputs/kiki
+          cmake -S . -B build/runtime -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+          cmake --build build/runtime --parallel
+          # Runtime tests load the pinned ANGLE pair next to the runtime, as the VPX host does.
+          cp "$libs"/{libEGL,libGLESv2}.dll build/runtime/
+          ctest --test-dir build/runtime --output-on-failure --no-tests=error
+          python -B tools/stage_sdk.py --build build/runtime --output build/sdk
+          grep -qx 'KIKI_ENABLE_FFMPEG_MEDIA:BOOL=ON' build/runtime/CMakeCache.txt
+          test -f build/sdk/ffmpeg/SHA256SUMS
+          sdk=$(cygpath -am build/sdk)
+          echo "KIKI_SDK=$sdk" >> "$GITHUB_ENV"
+          runtime=$(python -B tools/runtime_revision.py)
+          [[ "$runtime" =~ ^[0-9a-f]{40}$ ]]
+          echo "KIKI_RUNTIME_REVISION=$runtime" >> "$GITHUB_ENV"
+
+      - name: Build plugin
+        shell: msys2 {0}
+        run: |
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON "-DKIKI_HOST_BUILD_DIR:PATH=$KIKI_SDK" "-Dexpected_sdk_revision=${KIKI_RUNTIME_REVISION}" -B build
+          cmake --build build --parallel
+
+      - name: Test plugin
+        shell: msys2 {0}
+        run: |
+          python -m unittest discover -s tests -p 'test_*.py'
+          ctest --test-dir build --output-on-failure --no-tests=error
+
+      - name: Assemble the matched release pair and notices
+        run: |
+          python -B tools/compose_bundle.py build "$KIKI_SDK" build/payload windows-mingw-x64
+          cd build
+          if [[ "windows-mingw-x64" == windows-* ]]; then
+            cd payload && 7z a -r "../${ARTIFACT_NAME}.zip" .
+          else
+            tar czf "${ARTIFACT_NAME}.tar.gz" -C payload .
+          fi
+
+      - name: Upload Windows plugin
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: build/${{ env.ARTIFACT_NAME }}.zip
+          if-no-files-found: error
+          archive: false
+          retention-days: 30

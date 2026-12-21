@@ -1,0 +1,7 @@
+include("${CMAKE_CURRENT_LIST_DIR}/mingw_runtime_notices.cmake")
+kiki_find_mingw_notices("${COMPILER_PATH}" files layout)
+kiki_mingw_notice_layout("${layout}" paths names)
+file(MAKE_DIRECTORY "${NOTICE_DIRECTORY}")
+foreach(source name IN ZIP_LISTS files names)
+  file(COPY_FILE "${source}" "${NOTICE_DIRECTORY}/${name}" ONLY_IF_DIFFERENT)
+endforeach()
