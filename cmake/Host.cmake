@@ -60,6 +60,13 @@ if(WIN32)
 else()
   find_package(Threads REQUIRED)
   target_link_libraries(kiki_ffmpeg_decoder INTERFACE Threads::Threads m)
+  if(APPLE)
+    target_link_libraries(kiki_ffmpeg_decoder INTERFACE
+      "-framework VideoToolbox"
+      "-framework CoreMedia"
+      "-framework CoreVideo"
+      "-framework CoreFoundation")
+  endif()
 endif()
 add_library(kiki_vpx STATIC)
 target_sources(kiki_vpx PRIVATE
