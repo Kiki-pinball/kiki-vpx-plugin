@@ -188,7 +188,7 @@ def verify_runtime_metadata(bundle, bundle_files, runtime, revision):
     metadata = json.loads(payload)
     if not isinstance(metadata, dict) or not isinstance(metadata.get('files'), dict):
         raise ValueError('Packaged runtime metadata is missing its file identities')
-    if metadata.get("runtime_abi")==3:
+    if metadata.get("runtime_abi")==4:
         dll="kiki_runtime.dll"
         if (metadata.get("local_preview") or metadata.get("kiki_revision")!=revision or
                 metadata.get("sources")!={"kiki": revision} or metadata.get("channel")!="public" or metadata.get("systems")!=["spike2"] or

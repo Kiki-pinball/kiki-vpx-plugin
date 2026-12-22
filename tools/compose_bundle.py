@@ -9,12 +9,12 @@ import shutil
 import subprocess
 import tempfile
 
-from package_sources import checked_bundle_files, file_sha256, read_cache
+from package_sources import checked_bundle_files, file_sha256, pinned_value, read_cache
 
 ROOT = Path(__file__).resolve().parents[1]
 # What this host takes from an SDK, as in CMakeLists.txt.
 LIBRARY, FRONTENDS = "kiki_runtime", "A32"
-DYNARMIC_PIN = "a5566d60f5f71982cf2d4b7a265f2d62bc2429fa"
+DYNARMIC_PIN = "c46734c341471234e2f247e6153b27e6b2f4769b"
 
 
 def source_state(path):
@@ -127,7 +127,9 @@ def assemble(build, sdk, destination, platform):
     subprocess.run([plugin["CMAKE_STRIP"], "--strip-unneeded", "-o", release/runtime, sdk/runtime],
                    env=dict(os.environ, SOURCE_DATE_EPOCH="0"), check=True)
     shutil.copyfile(release/runtime,bundle/runtime)
-    sdk_hash = file_sha256(sdk/"generated/kiki_host_catalog.h")
+    header = sdk/"generated/kiki_host_catalog.h"
+    sdk_hash = file_sha256(header)
+    abi = int(pinned_value(r"^#define KIKI_HOST_ABI \(([1-9][0-9]*)\)$", header.read_text(), "host ABI"))
     revision, plugin_changes = source_state(ROOT)
     if not preview and plugin_changes:
         raise ValueError("Dirty plugin source")
@@ -138,7 +140,7 @@ def assemble(build, sdk, destination, platform):
             if (stamp+("" if preview else "no\n")).encode() not in data or b"api_header_sha256="+sdk_hash.encode() not in data:
                 raise ValueError("Mismatched embedded build identity "+name)
     metadata = dict(kiki_revision=kiki_revision, sources={"kiki": kiki_revision}, plugin_revision=revision,
-                    header_sha256=sdk_hash, runtime_abi=3, frontends=cpu, systems=["spike2"],
+                    header_sha256=sdk_hash, runtime_abi=abi, frontends=cpu, systems=["spike2"],
                     channel="public", build_id=identity, dynarmic_revision=cpu_files["revision"],
                     files={runtime:file_sha256(bundle/runtime)}, unstripped_sha256=file_sha256(sdk/runtime))
     if preview:

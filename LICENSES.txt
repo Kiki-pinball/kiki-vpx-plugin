@@ -8,7 +8,7 @@ Build inputs and retained notices
 - Emulator development source: https://github.com/Kiki-pinball/kiki at the
   commit named in each package's docs/KIKI-SOURCE.txt. Its LICENSES.txt, LICENSING.md and
   THIRD_PARTY_COMPONENTS.md cover separate source/provenance work. Runtime
-  host ABI 3 and the device bus are interface contracts, not license grants.
+  host session ABI and the device bus are interface contracts, not license grants.
 - VPX SDK: vpinball/vpinball commit
   01908a0fbcfed59c40bb37f69bade2c36c857fe0 (10.9.0 Beta 2, revision 7328).
   Preserve SDK header notices and licenses/VPX-SDK-LICENSE.txt in the package.
