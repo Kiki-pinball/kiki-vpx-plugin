@@ -321,17 +321,17 @@ std::string DebugRunDir(const KikiRuntimeConfig& config)
 #ifdef _WIN32
 	metadata << "pid=" << GetCurrentProcessId() << '\n';
 #endif
-	WriteDiagnosticModuleIdentity(metadata, "host", nullptr);
-	WriteDiagnosticModuleIdentity(metadata, "plugin", reinterpret_cast<const void*>(&DebugRunDir));
-	WriteDiagnosticModuleIdentity(metadata, "runtime", reinterpret_cast<const void*>(kiki_host_get_identity));
+	WriteDiagnosticModuleIdentity(metadata, "host", nullptr, debugProp_Val);
+	WriteDiagnosticModuleIdentity(metadata, "plugin", reinterpret_cast<const void*>(&DebugRunDir), debugProp_Val);
+	WriteDiagnosticModuleIdentity(metadata, "runtime", reinterpret_cast<const void*>(kiki_host_get_identity), debugProp_Val);
 	VPXTableInfo table{};
 	vpxApi->GetTableInfo(&table);
 	if (table.path && table.path[0]) {
 		auto path = PathFromUtf8(table.path);
-		WriteDiagnosticFileIdentity(metadata, "table", path);
+		WriteDiagnosticFileIdentity(metadata, "table", path, debugProp_Val);
 		for (const char* extension : { ".ini", ".scv", ".nix", ".directb2s" }) {
 			path.replace_extension(extension);
-			WriteDiagnosticFileIdentity(metadata, extension + 1, path);
+			WriteDiagnosticFileIdentity(metadata, extension + 1, path, debugProp_Val);
 		}
 	}
 	metadata.close();

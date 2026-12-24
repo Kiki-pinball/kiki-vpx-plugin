@@ -48,15 +48,15 @@ inline std::string DiagnosticFileHash(const std::filesystem::path& path)
 }
 
 inline void WriteDiagnosticFileIdentity(std::ostream& output, const char* label,
-	const std::filesystem::path& path)
+	const std::filesystem::path& path, bool debug)
 {
 	const auto utf8 = path.u8string();
 	output << label << "_path=" << std::string(reinterpret_cast<const char*>(utf8.data()), utf8.size())
-		<< '\n' << label << "_sha256=" << DiagnosticFileHash(path) << '\n';
+		<< '\n' << label << "_sha256=" << (debug ? DiagnosticFileHash(path) : "not_computed_at_launch") << '\n';
 }
 
 inline void WriteDiagnosticModuleIdentity(std::ostream& output, const char* label,
-	const void* address)
+	const void* address, bool debug)
 {
 #ifdef _WIN32
 	HMODULE module = nullptr;
@@ -67,9 +67,10 @@ inline void WriteDiagnosticModuleIdentity(std::ostream& output, const char* labe
 	}
 	std::array<wchar_t, 32768> path{};
 	const auto length = GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size()));
-	if (length && length < path.size()) WriteDiagnosticFileIdentity(output, label, path.data());
+	if (length && length < path.size()) WriteDiagnosticFileIdentity(output, label, path.data(), debug);
 #else
 	(void)address;
+	(void)debug;
 	output << label << "_path=unavailable\n";
 #endif
 }

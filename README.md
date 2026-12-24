@@ -178,9 +178,10 @@ atomically. Existing `<base>/run` logs are preserved.
 
 `host-session.txt` identifies the profile, paths, debug setting, requested CPU
 backend (`default` when `CpuBackend` is empty), plugin revision, process ID and
-start time. On Windows it also hashes the actual host, plugin and
-runtime modules, table, INI, SCV, NIX and DirectB2S sidecars; missing files are explicitly
-marked unavailable. Basic runtime diagnostic history is independent of verbose
+start time. Ordinary launches record `not_computed_at_launch` in the hash fields.
+On Windows, `Debug=1` also hashes the host, plugin, runtime, table, INI, SCV,
+NIX and DirectB2S files. Missing files then report `unavailable`.
+Basic runtime diagnostic history is independent of verbose
 Nodebus recording. MinGW builds retain source-line symbols in the optimized
 plugin. Keep the exact binaries when retaining a crash dump; a source revision
 alone does not identify an uncommitted local build.
