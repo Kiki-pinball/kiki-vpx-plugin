@@ -8,6 +8,7 @@
 #include "KikiSaveProtection.h"
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
@@ -20,6 +21,19 @@ namespace {
 
 constexpr size_t MAX_PENDING_CHANGES = 4096;
 constexpr size_t AUDIO_CHUNK_FRAMES = 2048;
+
+// Keep the bounded storage on the producer for synchronous cabinet edges.
+// A script receives an owning vector only when it actually drains events.
+template<class T>
+void DrainEvents(std::vector<T>& source, std::vector<T>& result, bool retain)
+{
+	if (!retain)
+		result.swap(source);
+	else if (!source.empty()) {
+		result.assign(source.begin(), source.end());
+		source.clear();
+	}
+}
 
 bool ParseManualNumber(const std::string& manualId, uint32_t* number)
 {
@@ -271,6 +285,10 @@ void KikiRuntime::Stop()
 	std::lock_guard<std::mutex> lifecycle(m_lifecycleMutex);
 	m_audioGeneration++;
 	m_pumpRunning = false;
+	{
+		std::lock_guard<std::mutex> queue(m_queueMutex);
+		if (m_nativeNotify) m_nativeNotify();
+	}
 	m_queueCv.notify_all();
 	if (m_pump.joinable())
 		m_pump.join();
@@ -288,6 +306,7 @@ void KikiRuntime::Stop()
 	{
 		std::lock_guard<std::mutex> lock(m_queueMutex);
 		m_switchQueue.clear();
+		m_pumpCommands.clear();
 		m_pendingReleases.clear();
 	}
 	{
@@ -305,6 +324,8 @@ void KikiRuntime::Stop()
 		memset(m_motorState, 0, sizeof(m_motorState));
 		memset(m_motorSeen, 0, sizeof(m_motorSeen));
 		m_changedCoils.clear();
+		m_nativeV1 = false;
+		m_scriptLampBlocks = m_feedbackLampBlocks = 0;
 		ResetCoilEvents();
 		m_changedMotors.clear();
 		m_systemServos.clear();
@@ -598,6 +619,8 @@ void KikiRuntime::QueueSwitch(uint32_t manualId, bool closed, uint64_t holdMs)
 	command.manualId = manualId;
 	command.closed = closed ? 1 : 0;
 	command.holdMs = holdMs;
+	if (m_systemControls && m_systemReady && !holdMs && TryNativeSwitch(command))
+		return;
 	EnqueueMirrored(std::move(command));
 }
 
@@ -679,7 +702,7 @@ void KikiRuntime::Enqueue(SwitchCommand&& command)
 	std::lock_guard<std::mutex> lock(m_queueMutex);
 	command.inputOrder = ++m_inputOrder;
 	m_switchQueue.push_back(std::move(command));
-	m_queueCv.notify_one();
+	NotifySwitchQueue();
 }
 
 void KikiRuntime::EnqueueMirrored(SwitchCommand&& command)
@@ -695,7 +718,7 @@ void KikiRuntime::EnqueueMirrored(SwitchCommand&& command)
 		m_mirrorOrder[command.manualId] = command.inputOrder;
 	}
 	m_switchQueue.push_back(std::move(command));
-	m_queueCv.notify_one();
+	NotifySwitchQueue();
 }
 
 void KikiRuntime::MirrorSwitch(const SwitchCommand& command)
@@ -724,6 +747,15 @@ bool KikiRuntime::AcceptCoilEvent(uint32_t manualId, uint32_t value, uint32_t du
 	m_coilReported[manualId] = energized;
 	m_coilState[manualId] = uint8_t(value);
 	return true;
+}
+
+void KikiRuntime::PrepareNativeV1()
+{
+	std::lock_guard<std::mutex> lock(m_stateMutex);
+	m_changedCoils.reserve(MAX_PENDING_CHANGES);
+	m_feedbackCoils.reserve(MAX_PENDING_CHANGES);
+	m_coilEvents.reserve(MAX_PENDING_CHANGES);
+	m_nativeV1 = true;
 }
 
 void KikiRuntime::SetCoilEventsEnabled(bool enabled)
@@ -764,7 +796,7 @@ std::vector<CoilEvent> KikiRuntime::DrainCoilEvents()
 				events.push_back({ id, m_rawCoilState[id], 0, COIL_EVENT_RESYNC });
 		m_coilEventsOverflow = false;
 	} else {
-		events.swap(m_coilEvents);
+		DrainEvents(m_coilEvents, events, m_nativeV1);
 	}
 	return events;
 }
@@ -840,16 +872,54 @@ void KikiRuntime::DiffInto(const uint8_t* state, uint8_t* reported, uint32_t cou
 	}
 }
 
+void KikiRuntime::RecordNativeLamp(uint32_t address, uint8_t value)
+{
+	static_assert(MAX_SYSTEM_LAMPS <= 32 * 64 && MAX_SYSTEM_LAMPS % 64 == 0);
+	m_lampState[address] = value;
+	const uint32_t block = 1u << (address / 64);
+	m_scriptLampBlocks |= block;
+	m_feedbackLampBlocks |= block;
+}
+
+void KikiRuntime::DrainLampsInto(uint8_t* reported, uint32_t& blocks, std::vector<OutputChange>& changes)
+{
+	if (!m_nativeV1) {
+		DiffInto(m_lampState, reported, LampCount(), changes);
+		return;
+	}
+	// Multiple writes may cancel before a reader runs. Preserve ascending
+	// address order and compare against that reader's last delivered level.
+	for (; blocks; blocks &= blocks - 1) {
+		const uint32_t first = std::countr_zero(blocks) * 64;
+		for (uint32_t i = first; i < first + 64; ++i) {
+			if (m_lampState[i] == reported[i]) continue;
+			reported[i] = m_lampState[i];
+			changes.push_back({ int(i), m_lampState[i] });
+		}
+	}
+}
+
+std::vector<OutputChange> KikiRuntime::DrainChangedLamps()
+{
+	std::lock_guard<std::mutex> lock(m_stateMutex);
+	std::vector<OutputChange> changes;
+	DrainLampsInto(m_lampReported, m_scriptLampBlocks, changes);
+	return changes;
+}
+
 std::vector<OutputChange> KikiRuntime::DrainChangedSolenoids()
 {
 	std::lock_guard<std::mutex> lock(m_stateMutex);
 	std::vector<OutputChange> changes;
-	changes.swap(m_changedCoils);
+	DrainEvents(m_changedCoils, changes, m_nativeV1);
 	// Scripts and feedback drain independently. Deliver queued impulses in
 	// order, then reconcile dropped final levels against this reader alone.
 	for (const auto& change : changes)
 		m_coilTable[change.number] = uint8_t(change.value);
-	DiffInto(m_coilState, m_coilTable, MAX_COILS, changes);
+	// Native edges are the only writers to this table. A dropped edge
+	// is possible only when the reader's queue reached capacity.
+	if (!m_nativeV1 || changes.size() >= MAX_PENDING_CHANGES)
+		DiffInto(m_coilState, m_coilTable, MAX_COILS, changes);
 	return changes;
 }
 
@@ -858,14 +928,15 @@ FeedbackChanges KikiRuntime::DrainFeedbackChanges()
 	std::lock_guard<std::mutex> lock(m_stateMutex);
 	FeedbackChanges changes;
 	DiffInto(m_switchState, m_switchFeedback, MAX_SWITCHES, changes.switches);
-	DiffInto(m_lampState, m_lampFeedback, LampCount(), changes.lamps);
+	DrainLampsInto(m_lampFeedback, m_feedbackLampBlocks, changes.lamps);
 	DiffInto(m_giState, m_giFeedback, MAX_GI, changes.gi);
-	changes.coils.swap(m_feedbackCoils);
+	DrainEvents(m_feedbackCoils, changes.coils, m_nativeV1);
 	for (const OutputChange& change : changes.coils)
 		m_coilFeedback[change.number] = uint8_t(change.value);
 	// If the bounded event queue overflowed, reconcile its last delivered
 	// levels with the current state so a dropped release cannot stick on DOF.
-	DiffInto(m_coilState, m_coilFeedback, MAX_COILS, changes.coils);
+	if (!m_nativeV1 || changes.coils.size() >= MAX_PENDING_CHANGES)
+		DiffInto(m_coilState, m_coilFeedback, MAX_COILS, changes.coils);
 	return changes;
 }
 
@@ -954,10 +1025,13 @@ bool KikiRuntime::PumpSwitches()
 bool KikiRuntime::PumpSwitches(uint64_t currentTimeMs,
 	const std::function<int32_t(const SwitchCommand&)>& applySwitch)
 {
-	std::deque<SwitchCommand> pendingCommands;
+	auto& pendingCommands = m_pumpCommands;
 	uint64_t releaseOrder;
 	{
 		std::lock_guard<std::mutex> lock(m_queueMutex);
+		if (m_switchQueue.empty() && std::none_of(m_pendingReleases.begin(), m_pendingReleases.end(),
+			[currentTimeMs](const SwitchCommand& release) { return release.releaseAtMs <= currentTimeMs; }))
+			return false;
 		pendingCommands.swap(m_switchQueue);
 		// Due releases follow this batch and precede all newly queued edges.
 		releaseOrder = ++m_inputOrder;
@@ -975,9 +1049,10 @@ bool KikiRuntime::PumpSwitches(uint64_t currentTimeMs,
 			++pendingRelease;
 		}
 	}
-	while (!pendingCommands.empty()) {
-		SwitchCommand command = std::move(pendingCommands.front());
-		pendingCommands.pop_front();
+	// Consume by index. Advancing a deque's head on every single switch
+	// would periodically allocate a fresh block even with depth one.
+	for (size_t i = 0; i < pendingCommands.size(); ++i) {
+		auto& command = pendingCommands[i];
 		const int32_t status = applySwitch(command);
 		if (status == KIKI_STATUS_INVALID_STATE) {
 			/* Native nodes may refuse admission until earlier bus work commits.
@@ -985,11 +1060,14 @@ bool KikiRuntime::PumpSwitches(uint64_t currentTimeMs,
 			 * in particular, never lose a release or split a trough transaction.
 			 * Yield to output polling so node service can relieve the pressure. */
 			std::lock_guard<std::mutex> lock(m_queueMutex);
-			while (!pendingCommands.empty()) {
-				m_switchQueue.push_front(std::move(pendingCommands.back()));
-				pendingCommands.pop_back();
+			if (m_switchQueue.empty()) {
+				pendingCommands.erase(pendingCommands.begin(), pendingCommands.begin() + i);
+				pendingCommands.swap(m_switchQueue);
+			} else {
+				for (size_t j = pendingCommands.size(); j > i; --j)
+					m_switchQueue.push_front(std::move(pendingCommands[j - 1]));
+				pendingCommands.clear();
 			}
-			m_switchQueue.push_front(std::move(command));
 			return true;
 		}
 		if (!command.states.empty()) {
@@ -1021,9 +1099,10 @@ bool KikiRuntime::PumpSwitches(uint64_t currentTimeMs,
 			// Admission delays must not shorten a momentary switch pulse.
 			command.releaseAtMs = currentTimeMs + command.holdMs;
 			command.holdMs = 0;
-			m_pendingReleases.push_back(command);
+			m_pendingReleases.push_back(std::move(command));
 		}
 	}
+	pendingCommands.clear();
 	return false;
 }
 
@@ -1355,6 +1434,8 @@ void KikiRuntime::ResetOutputsForRestart()
 	memset(m_motorState, 0, sizeof(m_motorState));
 	memset(m_motorSeen, 0, sizeof(m_motorSeen));
 	memset(m_lampState, 0, sizeof(m_lampState));
+	if (m_nativeV1)
+		m_scriptLampBlocks = m_feedbackLampBlocks = UINT32_MAX >> (32 - MAX_SYSTEM_LAMPS / 64);
 	memset(m_giState, 0, sizeof(m_giState));
 	m_outputLevelSeq = 0;
 }

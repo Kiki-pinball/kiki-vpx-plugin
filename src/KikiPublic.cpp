@@ -15,6 +15,7 @@ std::string KikiRuntime::SystemCatalog(const std::string&) const { return {}; }
 std::string KikiRuntime::SystemCabinetSwitch(const std::string&, const std::string&, std::string*) const { return {}; }
 bool KikiRuntime::SetSystemContact(const std::string&, bool, const std::string&) { return false; }
 bool KikiRuntime::QueueMotionFeedback(uint32_t, double, bool) { return false; }
-std::vector<kiki_host_signal> KikiRuntime::DrainSystemSignals() { return {}; }
+void KikiRuntime::DrainSystemSignals(std::vector<kiki_host_signal>& result) { result.clear(); }
+bool KikiRuntime::TryNativeSwitch(SwitchCommand&) { return false; }
 void KikiRuntime::ResetNativeSignals() {}
 }

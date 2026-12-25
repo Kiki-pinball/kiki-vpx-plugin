@@ -28,6 +28,9 @@ LPI_IMPLEMENT_CPP;
 
 struct KikiRuntimeLanesTestAccess {
 	static bool PumpRunning(const KikiRuntime& runtime) { return runtime.m_pumpRunning.load(); }
+	static void NativeV1(KikiRuntime& runtime) { runtime.PrepareNativeV1(); }
+	static void Lamp(KikiRuntime& runtime, uint32_t n, uint8_t value) { runtime.RecordNativeLamp(n, value); }
+	static void Coil(KikiRuntime& runtime, uint8_t value) { runtime.RecordCoilEvent(7, value, 0); }
 };
 }
 
@@ -41,6 +44,47 @@ void Check(bool ok, const char* message)
 		std::fprintf(stderr, "FAIL: %s\n", message);
 		++failed;
 	}
+}
+
+void IndependentOutputReaders()
+{
+	using Access = Kiki::KikiRuntimeLanesTestAccess;
+	Kiki::KikiRuntime runtime;
+	Access::NativeV1(runtime);
+	constexpr int last = Kiki::MAX_SYSTEM_LAMPS - 1;
+	Access::Lamp(runtime, last, 255);
+	Access::Lamp(runtime, 63, 10);
+	Access::Lamp(runtime, 64, 22);
+	Access::Lamp(runtime, 63, 0);
+	auto lamps = runtime.DrainChangedLamps();
+	Check(lamps.size() == 2 && lamps[0].number == 64 && lamps[0].value == 22 && lamps[1].number == last,
+		"native lamps span blocks, coalesce and drain in address order");
+	Access::Lamp(runtime, 64, 0);
+	Access::Lamp(runtime, last, 120);
+	lamps = runtime.DrainFeedbackChanges().lamps;
+	Check(lamps.size() == 1 && lamps[0].number == last && lamps[0].value == 120,
+		"slow feedback reads its own net changes");
+	lamps = runtime.DrainChangedLamps();
+	Check(lamps.size() == 2 && !lamps[0].value && lamps[1].value == 120 &&
+		runtime.DrainChangedLamps().empty() && runtime.DrainFeedbackChanges().lamps.empty(),
+		"draining feedback leaves script changes intact");
+
+	for (int fast = 0; fast < 2; ++fast) {
+		for (int i = 0; i < 5000; ++i) {
+			Access::Coil(runtime, 255);
+			if (fast) runtime.DrainChangedSolenoids();
+			else runtime.DrainFeedbackChanges();
+		}
+		Access::Coil(runtime, 0);
+		const auto table = runtime.DrainChangedSolenoids();
+		const auto feedback = runtime.DrainFeedbackChanges().coils;
+		Check(!table.empty() && !table.back().value && !feedback.empty() && !feedback.back().value &&
+			(fast ? table : feedback).size() == 1, "overflow reconciles the slow reader's final release");
+	}
+	Access::Lamp(runtime, 0, 1);
+	runtime.Stop();
+	Check(runtime.DrainChangedLamps().empty() && runtime.DrainFeedbackChanges().lamps.empty(),
+		"stop forgets pending native lamp updates");
 }
 
 enum Lane : uint32_t { Input = 1, Signals = 2, Audio = 4, Display = 8, Status = 16, Lifecycle = 32, Rules = 128 };
@@ -634,6 +678,7 @@ KIKI_HOST_API int32_t KIKI_HOST_CALL kiki_host_spike_profile_probes(kiki_host_se
 
 int main()
 {
+	IndependentOutputReaders();
 	fixture.scriptThread = std::this_thread::get_id();
 	const Installation installation = MakeInstallation();
 	RunningWhileThePumpObserves(installation);

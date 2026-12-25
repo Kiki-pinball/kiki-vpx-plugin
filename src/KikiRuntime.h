@@ -188,7 +188,12 @@ public:
 	void QueueSwitch(uint32_t manualId, bool closed, uint64_t holdMs = 0);
 	bool QueueMotionFeedback(uint32_t axis, double position, bool homeSensor);
 	// Typed native-system events retain source addresses, units and event time.
-	std::vector<kiki_host_signal> DrainSystemSignals();
+	void DrainSystemSignals(std::vector<kiki_host_signal>& result);
+	std::vector<kiki_host_signal> DrainSystemSignals() {
+		std::vector<kiki_host_signal> result;
+		DrainSystemSignals(result);
+		return result;
+	}
 	bool QueueSwitchBatch(const std::vector<int>& ids, const std::vector<int>& closed);
 	/* Cabinet switches with no callout number ("C9") only exist on this path;
 	 * a numeric id written as a string is the same switch as Switch(n) and is
@@ -196,7 +201,7 @@ public:
 	void QueueSwitchId(const std::string& manualId, bool closed, uint64_t holdMs = 0);
 	bool QueueQrScan(const std::string& payload, std::string* error);
 
-	std::vector<OutputChange> DrainChangedLamps() { return DrainChanged(m_lampState, m_lampReported, LampCount()); }
+	std::vector<OutputChange> DrainChangedLamps();
 	std::vector<OutputChange> DrainChangedSolenoids();
 	std::vector<OutputChange> DrainChangedGI() { return DrainChanged(m_giState, m_giReported, MAX_GI); }
 	std::vector<OutputChange> DrainChangedMotors() { return Drain(m_changedMotors); }
@@ -242,19 +247,40 @@ private:
 	void PumpMain();
 	bool StartPrepared(const KikiRuntimeConfig&, const KikiRuntimeHost&, std::string*);
 	void PumpNativeSystem();
-	bool PumpNativeDevices();
+	bool PumpNativeDevices(bool& retry);
+	bool DrainNativeDevices(unsigned batches, bool* retry = nullptr);
+	bool RecordNativeSignals(const kiki_host_signal* signals, uint32_t count);
+	bool TryNativeSwitch(SwitchCommand& command);
+	void PrepareNativeV1();
+	void RecordNativeLamp(uint32_t address, uint8_t value);
+	void DrainLampsInto(uint8_t* reported, uint32_t& blocks, std::vector<OutputChange>& changes);
+	// The independent script and feedback readers only revisit changed
+	// 64-byte blocks of the native lamp table. Protected by m_stateMutex.
+	uint32_t m_scriptLampBlocks = 0, m_feedbackLampBlocks = 0;
+	bool m_nativeV1 = false; // Written at startup and stop while holding the state lock.
+	std::mutex m_nativeDeviceMutex;
+	std::atomic<bool> m_nativeFailed { false };
 	bool PumpNativeMedia();
 	// Caller holds m_stateMutex. Preserve known off levels across Stop/Run.
 	void ResetNativeSignals();
 	void CompactSystemSignals();
 	std::atomic<bool> m_systemControls{false};
 	std::vector<kiki_host_signal> m_systemSignals;
-	/* Undelivered RGB levels by address (index into m_systemSignals). A newer
-	 * colour supersedes an undelivered one: LED fades otherwise queue one record
-	 * per step for every LED and overflow the queue during light shows. */
-	std::map<std::tuple<uint32_t, uint32_t, uint32_t>, size_t> m_pendingRgb;
+	// Reuse the persistent level entry for the index of an undelivered
+	// colour. Draining advances the generation without rebuilding a map.
+	struct SystemLevel {
+		kiki_host_signal signal{};
+		uint64_t generation = 0;
+		size_t pending = 0;
+	};
+	SystemLevel* NativeLevel(const kiki_host_signal& signal);
+	// Controller zero owns the dense Spooky outputs. Map nodes keep stable
+	// addresses for the lifetime of the runtime, including across Stop.
+	std::array<SystemLevel*, 256> m_rgbIndex{};
+	std::array<SystemLevel*, 24> m_coilIndex{};
+	uint64_t m_signalGeneration = 1;
 	size_t m_supersededRgb = 0;
-	std::map<std::tuple<uint32_t, uint32_t, uint32_t>, kiki_host_signal> m_systemLevels;
+	std::map<std::tuple<uint32_t, uint32_t, uint32_t>, SystemLevel> m_systemLevels;
 	std::map<uint32_t, uint64_t> m_systemEventTimes;
 	std::array<kiki_host_frame, 2> m_nativeDisplays{};
 	std::array<uint64_t, 2> m_nativeSequences{};
@@ -385,7 +411,12 @@ private:
 
 	std::mutex m_queueMutex;
 	std::condition_variable m_queueCv;
+	// Installed and invoked under m_queueMutex for a native timed wait.
+	std::function<void()> m_nativeNotify;
+	void NotifySwitchQueue() { if (m_nativeNotify) m_nativeNotify(); else m_queueCv.notify_one(); }
 	std::deque<SwitchCommand> m_switchQueue;
+	// Pump-owned batch. Swap with the producer and reuse both deque blocks.
+	std::deque<SwitchCommand> m_pumpCommands;
 	std::vector<SwitchCommand> m_pendingReleases;
 
 	/* Contacts read by name, which the topper does on every frame. Readers only

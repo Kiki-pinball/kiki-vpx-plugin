@@ -165,8 +165,14 @@ public:
 	std::vector<std::vector<int>> GetChangedGIStrings() { return ChangesToArray(Runtime().DrainChangedGI()); }
 	std::vector<std::vector<double>> GetSystemSignals()
 	{
+		// Swap storage with the producer. Script conversion runs after
+		// releasing the cabinet state lock, with a separate buffer per caller.
+		thread_local std::vector<kiki_host_signal> signals;
+		if (!signals.capacity()) signals.reserve(512);
+		Runtime().DrainSystemSignals(signals);
 		std::vector<std::vector<double>> rows;
-		for (const auto& signal : Runtime().DrainSystemSignals())
+		rows.reserve(signals.size());
+		for (const auto& signal : signals)
 			rows.push_back({ double(signal.kind), double(signal.controller), double(signal.number), double(signal.flags),
 				signal.level, signal.speed, signal.acceleration, signal.deceleration, double(signal.timestamp_us) });
 		return rows;
