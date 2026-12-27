@@ -1,6 +1,6 @@
 // license:GPLv3+
 //
-// KikiRuntime â€” one kiki machine running in its own pump thread. It owns the
+// KikiRuntime — one kiki machine running in its own pump thread. It owns the
 // runtime handle, the switch queue and its mirrors, the coil/lamp/GI/motor
 // state the table reads, the display and insert frame rings and the audio
 // clock. It knows nothing about VPX: the plugin hands it a resolved
