@@ -24,13 +24,55 @@ void SettingsUI::Load(const MsgPluginAPI* api, unsigned int endpoint)
 
 void SettingsUI::Unload()
 {
+	if (m_pairWorker.joinable()) m_pairWorker.join();
 	if (m_msg)
 		m_msg->FlushPendingCallbacks(m_endpoint);
 	if (m_ui)
 		m_ui->UnregisterSheet(m_endpoint, "settings");
 	m_ui = nullptr;
 	m_msg = nullptr;
+	m_login = m_pair = nullptr;
+	m_loginStatus.clear();
+	m_pairStatus.clear();
 	m_entries.clear();
+}
+
+void SettingsUI::SetIcActions(IcAction login, IcAction pair)
+{
+	m_login = login;
+	m_pair = pair;
+}
+
+void MSGPIAPI SettingsUI::Login(void* context)
+{
+	auto& self = *static_cast<SettingsUI*>(context);
+	try { self.m_loginStatus = self.m_login(); }
+	catch (...) { self.m_loginStatus = "Could not read the local player."; }
+	self.Refresh();
+}
+
+void MSGPIAPI SettingsUI::Pair(void* context)
+{
+	auto& self = *static_cast<SettingsUI*>(context);
+	if (self.m_pairWorker.joinable()) return;
+	self.m_pairStatus = "Requesting a pairing code...";
+	try {
+		self.m_pairWorker = std::thread([&self] {
+			try { self.m_pairResult = self.m_pair(); }
+			catch (...) { self.m_pairResult = "Pairing unavailable. Try again."; }
+			self.m_msg->RunOnMainThread(self.m_endpoint, 0, PairReady, &self);
+		});
+	} catch (...) { self.m_pairStatus = "Pairing unavailable. Try again."; }
+	self.Refresh();
+}
+
+void MSGPIAPI SettingsUI::PairReady(void* context)
+{
+	auto& self = *static_cast<SettingsUI*>(context);
+	if (!self.m_pairWorker.joinable()) return; // Unload already joined and is flushing.
+	self.m_pairWorker.join();
+	self.m_pairStatus = std::move(self.m_pairResult);
+	if (self.m_ui) self.m_ui->RequestSheetRefresh(self.m_endpoint, "settings");
 }
 
 void SettingsUI::Register(const std::vector<MsgSettingDef*>& settings, MsgSettingDef* diagnostic)
@@ -82,6 +124,8 @@ void SettingsUI::SetSecondScreenAvailable(bool value)
 
 void SettingsUI::ResetTable()
 {
+	m_loginStatus.clear();
+	m_pairStatus.clear();
 	SetProjectionAvailable(false);
 	SetSecondScreenAvailable(false);
 	SetFastFlippersAvailable(false);
@@ -161,6 +205,30 @@ std::vector<PagedUIItemDef> SettingsUI::Items()
 		heading.context = &m_actions[i];
 		heading.action.Run = ToggleSection;
 		items.push_back(heading);
+		if (section == Section::Game && m_expanded[i]) {
+			auto action = [&](const char* id, const char* label, const char* tooltip, auto run,
+			                  const char* statusId, const std::string& status) {
+				PagedUIItemDef item {};
+				item.type = PAGEDUI_ITEM_ACTION;
+				item.id = id;
+				item.label = label;
+				item.tooltip = tooltip;
+				item.context = this;
+				item.action.Run = run;
+				items.push_back(item);
+				if (!status.empty()) {
+					PagedUIItemDef info {};
+					info.type = PAGEDUI_ITEM_INFO;
+					info.id = statusId;
+					info.label = status.c_str();
+					items.push_back(info);
+				}
+			};
+			if (m_login) action("Ic.Login", "Log in active player", "Scan the selected local player into this SPIKE 2 game",
+			                    Login, "Ic.LoginStatus", m_loginStatus);
+			if (m_pair) action("Ic.Pair", "Pair cabinet", "Get a five-minute code for My cabinets on ic.kiki-pinball.com",
+			                   Pair, "Ic.PairStatus", m_pairStatus);
+		}
 		for (auto& entry : m_entries) {
 			if (entry.section != section) continue;
 			auto& setting = *entry.setting;

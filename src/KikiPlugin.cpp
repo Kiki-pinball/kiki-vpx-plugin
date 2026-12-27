@@ -32,6 +32,7 @@
 #include "KikiScoreEligibility.h"
 #include "KikiSaveProtection.h"
 #include "KikiSettingsUI.h"
+#include "KikiIcCabinet.h"
 #include "KikiJson.h"
 
 #include <algorithm>
@@ -920,6 +921,9 @@ MSGPI_EXPORT void MSGPIAPI KikiPluginLoad(const uint32_t sessionId, const MsgPlu
 
 	TopperLoad(msgApi, vpxApi, endpointId);
 	settingsUI.Load(msgApi, endpointId);
+	settingsUI.SetIcActions([] { return runtime.LogInActivePlayer(); }, [] {
+		return kiki::ic_cabinet::requestCode(std::string_view(KIKI_HOST_LIBRARY_NAME) != "kiki_runtime");
+	});
 	RegisterSettings();
 
 	onAudioUpdateMsgId = msgApi->GetMsgID(CTLPI_NAMESPACE, CTLPI_AUDIO_ON_UPDATE_MSG);

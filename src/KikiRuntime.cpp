@@ -6,6 +6,7 @@
 #include "KikiDisplaySource.h"
 #include "KikiSetup.h"
 #include "KikiSaveProtection.h"
+#include "KikiLocalPlayer.h"
 
 #include <algorithm>
 #include <bit>
@@ -200,7 +201,8 @@ bool KikiRuntime::Start(const KikiRuntimeConfig& request, const ResolvedProfile&
     options.flags = KIKI_HOST_OPTION_VIDEO_DECODE;
     if (m_config.recordScores) options.flags |= KIKI_HOST_OPTION_RECORD_SCORES;
     const int online = RuntimeEnvironmentOptionState("KIKI_RUNTIME_FLAG_IC_ONLINE");
-    if (online >= 0 ? online != 0 : m_config.icOnline) options.flags |= KIKI_HOST_OPTION_ONLINE;
+    if (online >= 0) m_config.icOnline = online != 0;
+    if (m_config.icOnline) options.flags |= KIKI_HOST_OPTION_ONLINE;
     int topper = RuntimeEnvironmentOptionState("KIKI_RUNTIME_OPTIONAL_FEATURE_TOPPER");
     options.topper = uint32_t(topper + 1);
     auto status = kiki_host_open(&options, &m_session);
@@ -369,9 +371,25 @@ bool KikiRuntime::DeviceStateAvailable() const
 	return m_session != nullptr || m_systemControls;
 }
 
+std::string KikiRuntime::LogInActivePlayer()
+{
+	std::lock_guard<std::mutex> lifecycle(m_lifecycleMutex);
+	if (!m_session || m_config.systemId != "spike2") return "Start a SPIKE 2 game to log in.";
+	if (!m_config.icOnline) return "Enable local Insider Connected and restart the game.";
+	const auto payload = LocalPlayer::LoginPayload(PathFromUtf8(m_config.statePath.c_str()), m_config.playerUuid);
+	if (payload.empty()) return "No active player. Check the local IC profile or select a player in Gadget.";
+	return QueueQrScanLocked(payload, nullptr) ? "Login sent. Check the player on the game display."
+	                                         : "Login rejected. Check that the game is ready to scan.";
+}
+
 bool KikiRuntime::QueueQrScan(const std::string& payload, std::string* error)
 {
 	std::lock_guard<std::mutex> lifecycle(m_lifecycleMutex);
+	return QueueQrScanLocked(payload, error);
+}
+
+bool KikiRuntime::QueueQrScanLocked(const std::string& payload, std::string* error)
+{
 	if (!m_session) {
 		if (error)
 			*error = "Start the Kiki runtime before scanning a QR code";

@@ -225,6 +225,18 @@ An explicit IC environment value overrides
 These choices apply when the runtime starts; changing the launch environment
 afterward does not change an already running session.
 
+In VPX 10.9, open **Kiki > Game > Log in active player** during a SPIKE 2
+game with local IC enabled. This sends one scan. With a shared player store,
+VPX reads Gadget's active selection at each login. If that store is missing
+or invalid, login stops. Standalone games can use the existing `PlayerUuid`
+setting or the local `player_profile.conf` when no shared store is configured.
+Local login works offline.
+
+**Pair cabinet** requests a short code for **My cabinets** at
+ic.kiki-pinball.com. Use it within five minutes. Gadget and VPX share
+the cabinet on the same Windows account and edition. Pairing is optional
+and separate from game login. Progress stays local.
+
 Kiki publishes the machine's display on the message bus and draws nothing
 itself, the same way PinMAME does. Any renderer, DMD device or colorizer that
 speaks the generic display contract consumes it, and ScoreView's stock layouts
@@ -388,6 +400,9 @@ the plugin never scans automatically. Pair a player's QR/login code with the
 same account named by `PlayerUuid` when testing Insider Connected.
 
 ## Building
+
+Linux builds also require the libcurl development headers
+(`libcurl4-openssl-dev` on Ubuntu).
 
 Use the [project build guide](https://github.com/Kiki-pinball/kiki#build-locally). The plugin builds against one staged Kiki SDK and reads no engine sources. Use MSYS2 UCRT64 on Windows or Linux x64 with Ninja. From the parent of the `kiki` and `kiki-vpx-plugin` checkouts, run
 

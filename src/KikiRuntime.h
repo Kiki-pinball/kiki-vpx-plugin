@@ -200,6 +200,7 @@ public:
 	 * mirrored the same way, so read-back and restart replay agree. */
 	void QueueSwitchId(const std::string& manualId, bool closed, uint64_t holdMs = 0);
 	bool QueueQrScan(const std::string& payload, std::string* error);
+	std::string LogInActivePlayer();
 
 	std::vector<OutputChange> DrainChangedLamps();
 	std::vector<OutputChange> DrainChangedSolenoids();
@@ -221,6 +222,7 @@ public:
 	std::vector<int> GIStrings();
 
 private:
+	bool QueueQrScanLocked(const std::string& payload, std::string* error);
 	friend struct KikiRuntimeSwitchTestAccess;
 	friend struct KikiRuntimeCoilTestAccess;
 	friend struct KikiRuntimeMotorTestAccess;

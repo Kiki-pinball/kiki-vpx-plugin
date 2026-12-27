@@ -15,6 +15,9 @@
   add_executable(kiki_settings_ui_test tests/KikiSettingsUITest.cpp src/KikiSettingsUI.cpp)
   target_include_directories(kiki_settings_ui_test PRIVATE src "${KIKI_VPX_INCLUDE_DIR}")
   add_test(NAME kiki_settings_ui COMMAND kiki_settings_ui_test)
+  add_executable(kiki_local_player_test tests/KikiLocalPlayerTest.cpp src/KikiJson.cpp)
+  target_include_directories(kiki_local_player_test PRIVATE src)
+  add_test(NAME kiki_local_player COMMAND kiki_local_player_test)
   # Another edition's runtime under this edition's file name loads, since every
   # edition exports the same functions, and is refused by its identity.
   set(KIKI_OTHER_EDITION_RUNTIME "" CACHE FILEPATH "Runtime of another edition for the refusal test")

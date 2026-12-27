@@ -6,6 +6,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <future>
 
 namespace {
 void Check(bool value, const char* message)
@@ -61,7 +62,7 @@ void MSGPIAPI RegisterSheet(unsigned int, const PagedUISheetDef* value)
 	// The real host initializes all enumerated host properties, including hidden
 	// properties. Simulate persisted per-table values on registration.
 	for (const auto& item : Items()) {
-		if (item.type == PAGEDUI_ITEM_ACTION) continue;
+		if (item.type == PAGEDUI_ITEM_ACTION || item.type == PAGEDUI_ITEM_INFO) continue;
 		Check(item.storage == PAGEDUI_STORAGE_HOST, "Must retain host save behavior");
 		if (std::strcmp(item.id, "SecondScreenX") == 0) item.intProp.Set(item.context, 77);
 		if (std::strcmp(item.id, "ProjectionBrightness") == 0) item.intProp.Set(item.context, 240);
@@ -80,7 +81,13 @@ void MSGPIAPI Broadcast(unsigned int, unsigned int, void* data)
 	*static_cast<PagedUIPluginAPI**>(data) = apiAvailable ? &ui : nullptr;
 }
 void MSGPIAPI Release(unsigned int) {}
-void MSGPIAPI Run(unsigned int, double, msgpi_timer_callback callback, void* context) { callback(context); }
+const auto mainThread = std::this_thread::get_id();
+std::promise<std::pair<msgpi_timer_callback, void*>> pending;
+int logins = 0, requests = 0;
+void MSGPIAPI Run(unsigned int, double, msgpi_timer_callback callback, void* context) {
+	if (std::this_thread::get_id() == mainThread) callback(context);
+	else pending.set_value({callback, context});
+}
 void MSGPIAPI Flush(unsigned int) {}
 }
 
@@ -94,10 +101,22 @@ int main()
 	msg.FlushPendingCallbacks = Flush;
 	Kiki::SettingsUI settings;
 	settings.Load(&msg, 9);
+	settings.SetIcActions([] { ++logins; return std::string("Scan queued"); },
+	                      [] { ++requests; return std::string("ABCD-2345"); });
 	const std::vector<MsgSettingDef*> defs { &preview, &x, &y, &size, &brightness, &debug, &debugPath,
 		&control, &port, &ic, &fast, &uuid, &image, &video, &layout, &rect, &images };
 	settings.Register(defs);
 	Check(registrations == 1, "Sheet registered");
+	Check(Visible("Ic.Pair") && Visible("Ic.Login") && !logins && !requests, "IC requires an explicit action");
+	Toggle("Ic.Pair");
+	Toggle("Ic.Pair");
+	auto [done, context] = pending.get_future().get();
+	done(context);
+	Check(!logins && requests == 1 && !std::strcmp(Find("Ic.PairStatus").label, "ABCD-2345"),
+	      "One pairing request, no automatic login");
+	Toggle("Ic.Login");
+	Check(logins == 1 && requests == 1 && !std::strcmp(Find("Ic.LoginStatus").label, "Scan queued"),
+	      "Local login does not request a code");
 	fast_Set(1);
 	Check(!Visible("FastFlippers"), "Saved enabled preference cannot opt an unsupported table in");
 	settings.SetFastFlippersAvailable(true);

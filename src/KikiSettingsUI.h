@@ -5,6 +5,8 @@
 
 #include <array>
 #include <atomic>
+#include <string>
+#include <thread>
 #include <string_view>
 #include <vector>
 
@@ -15,6 +17,8 @@ namespace Kiki {
 class SettingsUI {
 public:
 	void Load(const MsgPluginAPI* api, unsigned int endpoint);
+	using IcAction = std::string (*)();
+	void SetIcActions(IcAction login, IcAction pair);
 	void Unload();
 	void Register(const std::vector<MsgSettingDef*>& settings, MsgSettingDef* diagnostic = nullptr);
 	void SetProjectionAvailable(bool available);
@@ -35,6 +39,12 @@ private:
 	std::atomic<bool> m_projectionAvailable { false };
 	std::atomic<bool> m_secondScreenAvailable { false };
 	std::atomic<bool> m_fastFlippersAvailable { false };
+	IcAction m_login = nullptr, m_pair = nullptr;
+	std::string m_loginStatus, m_pairStatus, m_pairResult;
+	std::thread m_pairWorker;
+	static void MSGPIAPI Login(void*);
+	static void MSGPIAPI Pair(void*);
+	static void MSGPIAPI PairReady(void*);
 
 	static Section SectionFor(std::string_view id);
 	bool Enabled(std::string_view id) const;
