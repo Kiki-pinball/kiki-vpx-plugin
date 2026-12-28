@@ -17,6 +17,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,25 @@ void Check(bool value, const char* message)
 struct Subscription { unsigned int id; msgpi_msg_callback callback; void* context; };
 std::map<std::string, unsigned int> ids;
 std::vector<Subscription> subscriptions;
+// VPX dispatches worker completions on the host thread, even for zero delay.
+// Calling the IC profile completion inline would make its worker join itself.
+struct Pending { msgpi_timer_callback callback; void* context; };
+std::mutex pendingMutex;
+std::vector<Pending> pending;
+void MSGPIAPI RunOnMainThread(unsigned int, double, msgpi_timer_callback callback, void* context)
+{
+	std::lock_guard lock(pendingMutex);
+	pending.push_back({callback, context});
+}
+void MSGPIAPI Flush(unsigned int)
+{
+	std::vector<Pending> ready;
+	{
+		std::lock_guard lock(pendingMutex);
+		ready.swap(pending);
+	}
+	for (const auto& item : ready) item.callback(item.context);
+}
 PagedUISheetDef sheet {};
 ScriptClassDef* controller = nullptr;
 ScriptablePluginAPI script {};
@@ -66,6 +86,7 @@ void MSGPIAPI Unsubscribe(unsigned int id, msgpi_msg_callback callback, void* co
 }
 void Event(const char* name)
 {
+	Flush(42);
 	const auto id = GetMsg(VPXPI_NAMESPACE, name);
 	for (const auto& s : subscriptions)
 		if (s.id==id) s.callback(id,s.context,nullptr);
@@ -234,8 +255,8 @@ int main(int argc, char** argv)
 	msg.ReleaseMsgID=[](unsigned int) {};
 	msg.SubscribeMsg=Subscribe; msg.UnsubscribeMsg=Unsubscribe;
 	msg.RegisterSetting=RegisterSetting;
-	msg.RunOnMainThread=[](unsigned int,double,msgpi_timer_callback callback,void* context) { callback(context); };
-	msg.FlushPendingCallbacks=[](unsigned int) {};
+	msg.RunOnMainThread=RunOnMainThread;
+	msg.FlushPendingCallbacks=Flush;
 	load(42,&msg);
 	Check(!exampleSetting, "No optional settings at plugin load");
 	const auto runtime = GetModuleHandleA(KIKI_HOST_LIBRARY_NAME ".dll");
@@ -306,6 +327,7 @@ int main(int argc, char** argv)
 	Check(!Visible("Section.SecondScreen"),"Reload starts without stale capabilities");
 	Check(!Visible("FastFlippers"),"Reload clears fast-flipper opt-in");
 	unload();
+	Check(pending.empty(), "Unload drains queued host callbacks");
 	auto setPaused = reinterpret_cast<decltype(&kiki_host_set_paused)>(
 		GetProcAddress(runtime, STRINGIFY(kiki_host_set_paused)));
 	Check(setPaused && setPaused(nullptr, 1) == KIKI_HOST_INVALID,
