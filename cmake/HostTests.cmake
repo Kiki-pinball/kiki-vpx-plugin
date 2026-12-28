@@ -12,7 +12,7 @@
     target_compile_features(${name} PRIVATE cxx_std_20)
     add_test(NAME ${name} COMMAND ${name})
   endforeach()
-  add_executable(kiki_settings_ui_test tests/KikiSettingsUITest.cpp src/KikiSettingsUI.cpp)
+  add_executable(kiki_settings_ui_test tests/KikiSettingsUITest.cpp src/KikiSettingsUI.cpp src/KikiPlayersUI.cpp)
   target_include_directories(kiki_settings_ui_test PRIVATE "${sdk}" src "${KIKI_VPX_INCLUDE_DIR}")
   add_test(NAME kiki_settings_ui COMMAND kiki_settings_ui_test)
   add_executable(kiki_local_player_test tests/KikiLocalPlayerTest.cpp src/KikiJson.cpp)

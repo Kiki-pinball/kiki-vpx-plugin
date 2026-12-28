@@ -118,10 +118,14 @@ void MSGPIAPI RegisterSetting(unsigned int, MsgSettingDef* setting)
 bool Visible(const char* id)
 {
 	Check(sheet.GetItemCount && sheet.GetItems,"Settings sheet available");
-	std::vector<PagedUIItemDef> items(sheet.GetItemCount(sheet.context,"main"));
-	sheet.GetItems(sheet.context,"main",items.data());
-	for (const auto& item : items)
-		if (std::strcmp(item.id,id)==0) return !(item.flags & PAGEDUI_ITEMF_HIDDEN);
+	for (unsigned page = 0; page < sheet.GetPageCount(sheet.context); ++page) {
+		PagedUIPageInfo info {};
+		sheet.GetPageInfo(sheet.context,page,&info);
+		std::vector<PagedUIItemDef> items(sheet.GetItemCount(sheet.context,info.id));
+		sheet.GetItems(sheet.context,info.id,items.data());
+		for (const auto& item : items)
+			if (std::strcmp(item.id,id)==0) return !(item.flags & PAGEDUI_ITEMF_HIDDEN);
+	}
 	Check(false,id);
 	return false;
 }

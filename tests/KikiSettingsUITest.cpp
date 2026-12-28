@@ -35,11 +35,23 @@ MSGPI_STRING_VAL_SETTING(images, "ImagesPath", "Images", "", true, "", 100);
 PagedUISheetDef sheet {};
 int registrations = 0, refreshes = 0, unregistrations = 0;
 bool apiAvailable = true;
-std::vector<PagedUIItemDef> Items()
+std::vector<PagedUIItemDef> Items(const char* page = nullptr)
 {
-	std::vector<PagedUIItemDef> items(sheet.GetItemCount(sheet.context, "main"));
-	sheet.GetItems(sheet.context, "main", items.data());
+	std::vector<PagedUIItemDef> items;
+	for (unsigned i = 0; i < sheet.GetPageCount(sheet.context); ++i) {
+		PagedUIPageInfo info {};
+		sheet.GetPageInfo(sheet.context, i, &info);
+		if (page && std::strcmp(page, info.id)) continue;
+		std::vector<PagedUIItemDef> part(sheet.GetItemCount(sheet.context, info.id));
+		sheet.GetItems(sheet.context, info.id, part.data());
+		items.insert(items.end(), part.begin(), part.end());
+	}
 	return items;
+}
+bool On(const char* page, const char* key)
+{
+	for (const auto& item : Items(page)) if (!std::strcmp(item.id, key)) return true;
+	return false;
 }
 PagedUIItemDef Find(const char* id)
 {
@@ -58,11 +70,12 @@ void MSGPIAPI RegisterSheet(unsigned int, const PagedUISheetDef* value)
 	sheet = *value;
 	++registrations;
 	Check(std::strcmp(sheet.id, "settings") == 0, "Must reuse legacy persistence keys");
-	Check(sheet.isRoot == 1 && sheet.GetPageCount(sheet.context) == 1, "Plugin landing page");
+	Check(sheet.isRoot == 1 && sheet.GetPageCount(sheet.context) > 1, "Plugin landing page");
 	// The real host initializes all enumerated host properties, including hidden
 	// properties. Simulate persisted per-table values on registration.
 	for (const auto& item : Items()) {
-		if (item.type == PAGEDUI_ITEM_ACTION || item.type == PAGEDUI_ITEM_INFO) continue;
+		if (item.type == PAGEDUI_ITEM_ACTION || item.type == PAGEDUI_ITEM_INFO ||
+		    item.type == PAGEDUI_ITEM_SUBPAGE || item.storage == PAGEDUI_STORAGE_PLUGIN) continue;
 		Check(item.storage == PAGEDUI_STORAGE_HOST, "Must retain host save behavior");
 		if (std::strcmp(item.id, "SecondScreenX") == 0) item.intProp.Set(item.context, 77);
 		if (std::strcmp(item.id, "ProjectionBrightness") == 0) item.intProp.Set(item.context, 240);
@@ -107,6 +120,9 @@ int main()
 	settings.SetIcActions([] { ++logins; return std::string("Scan queued"); },
 	                      [](uint32_t action, const char* ticket, kiki_host_ic_pair_state* result) -> int32_t {
 		                      if (action == KIKI_IC_PROFILE) return KIKI_HOST_NOT_FOUND;
+#ifdef KIKI_IC_MODE
+		                      if (action >= KIKI_IC_MODE) return KIKI_HOST_INVALID; // Older runtime
+#endif
 #ifdef KIKI_IC_CONNECT
 		                      if (action == KIKI_IC_CONNECT) {
 			                      result->state = KIKI_IC_CODE;
@@ -153,6 +169,11 @@ int main()
 	};
 	finish(); // Cached profile lookup.
 	Check(registrations == 1, "Sheet registered");
+	Check(On("main","Section.Players") && Find("Section.Players").type == PAGEDUI_ITEM_SUBPAGE &&
+	      !std::strcmp(Find("Section.Players").subpage.pageId, "players") &&
+	      On("players","Section.Account") && On("players","Section.Local") &&
+	      On("account","Ic.Pair") && On("advanced","Section.Files") && On("files","ImagesPath") &&
+	      !On("main","Ic.Pair") && !On("main","ImagesPath"), "Native subpage navigation");
 	Check(Visible("Ic.Pair") && Visible("Ic.Login") && !logins && !requests, "IC requires an explicit action");
 #ifdef KIKI_IC_CONNECT
 	Toggle("Ic.Pair");
@@ -219,21 +240,18 @@ int main()
 	SetBool("SecondScreenPreview", true);
 	Check(Visible("SecondScreenX") && Visible("SecondScreenY") && Visible("SecondScreenSize"), "Enabled preview reveals adjustments");
 	Check(Find("SecondScreenSize").enumProp.nValues == 3, "Size choices retained");
-	Toggle("Section.SecondScreen");
-	Check(!Visible("SecondScreenPreview") && !Visible("SecondScreenX"), "Click collapses section");
-	Toggle("Section.SecondScreen");
-	Check(Visible("SecondScreenX") && x_Val == 77, "Expand preserves position");
+	Check(On("displays","Section.SecondScreen") && On("second","SecondScreenX") && x_Val == 77,
+	      "Display subpage keeps saved position");
 	SetBool("SecondScreenPreview", false);
 	Check(!Visible("SecondScreenX") && x_Val == 77 && brightness_Val == 240, "Hide preserves other values");
-	Check(!Visible("Debug"), "Diagnostics start collapsed");
-	Toggle("Section.Diagnostics");
+	Check(!On("main","Debug") && On("diagnostics","Debug"), "Diagnostics live on a subpage");
 	Check(Visible("Debug") && !Visible("DebugPath") && !Visible("ControlPort"), "Diagnostic dependents hidden");
 	SetBool("Debug", true); SetBool("Control", true);
 	Check(Visible("DebugPath") && Visible("ControlPort"), "Diagnostic dependents exposed");
 	Check(!Visible("PlayerUuid"), "IC details hidden while offline");
 	SetBool("IcOnline", true);
 	Check(Visible("PlayerUuid"), "IC details exposed");
-	Toggle("Section.Topper");
+	Check(On("displays","Section.Topper") && On("topper","TopperImage"), "Topper is a display page");
 	Check(Visible("TopperImage") && !Visible("TopperScreenRect"), "Unconfigured topper image adjustments hidden");
 	SetText("TopperImage", "image.png");
 	Check(Visible("TopperScreenRect"), "Image adjustments exposed");
@@ -251,5 +269,100 @@ int main()
 	apiAvailable = true; ui.version = 2;
 	settings.Load(&msg, 9); settings.Register(defs); settings.Unload();
 	Check(registrations == 1, "Unknown API version rejected");
-	std::puts("PASS: conditional sections, retained host keys/values, capability resets, refresh and legacy fallback");
+#ifdef KIKI_IC_MODE
+	ui.version = 1;
+	pending = {};
+	settings.Load(&msg, 9);
+	static bool online = false, created = false, owner = false, removed = false, saved = false;
+	static int explicitScans = 0;
+	settings.SetIcActions([] { ++logins; return std::string("Local scan"); },
+		[](uint32_t action, const char* args, kiki_host_ic_pair_state* result) -> int32_t {
+			result->state = KIKI_IC_CLOSED;
+			if (action == KIKI_IC_PROFILE) {
+				if (!owner) return KIKI_HOST_NOT_FOUND;
+				result->state = KIKI_IC_LINKED;
+				std::strcpy(result->uuid, "online");
+				std::strcpy(result->name, "Alex");
+				std::strcpy(result->initials, "AX");
+				return 0;
+			}
+			if (action == KIKI_IC_RESULTS) {
+				const bool account = !std::strcmp(args, "synced");
+				Check(account || !std::strcmp(args, "local"), "Results scoped to requested player");
+				std::strcpy(result->uuid, account ? "online" : "local");
+				std::strcpy(result->message, "Game reports");
+				std::strcpy(result->avatar, account ?
+					"DEMO\tfinal\t19876543210\tsession\t3\t1\t1000\nDEMO\tscore\t19876543210\n"
+					"DEMO\taward\tBALL_1\nDEMO\taward\tBALL_2\nDEMO\taward\tBALL_3\nDEMO\taward\tBALL_4\n" :
+					"DEMO\tscore\t9876\n");
+				return 0;
+			}
+			if (action == KIKI_IC_INVITE || action == KIKI_IC_SAVE_GUEST || action == KIKI_IC_REMOVE_GUEST) {
+				if (action != KIKI_IC_INVITE) Check(!std::strcmp(args, "guest-id"), "Guest action by id");
+				if (action == KIKI_IC_SAVE_GUEST) saved = true;
+				if (action == KIKI_IC_REMOVE_GUEST) removed = true;
+				std::strcpy(result->code, "7AGK");
+				result->seconds = 60;
+				if (!removed) std::strcpy(result->avatar, saved ? "guest-id\tvisitor\t1\n" : "guest-id\tvisitor\t0\n");
+				return 0;
+			}
+			if (action == KIKI_IC_USE_ONLINE || action == KIKI_IC_USE_LOCAL) online = action == KIKI_IC_USE_ONLINE;
+			if (action == KIKI_IC_MODE || action == KIKI_IC_USE_ONLINE || action == KIKI_IC_USE_LOCAL) {
+				result->seconds = online;
+				return 0;
+			}
+			if (action == KIKI_IC_ADD_PLAYER) {
+				Check(!std::strcmp(args,"state\t\tRiley\tRLY"),"Pass the local name and initials to the runtime");
+				created = true;
+			}
+			if (action == KIKI_IC_PLAYERS || action == KIKI_IC_ADD_PLAYER) {
+				if (created) {
+					std::strcpy(result->uuid,"local");
+					std::strcpy(result->avatar,"local\tRiley\tRLY\n");
+				}
+				return 0;
+			}
+			return KIKI_HOST_INVALID;
+		}, [] { ++pairedLogins; return std::string("Online scan"); }, [] { return std::string("state"); },
+		[](const char* id) { if (!std::strcmp(id,"local")) ++explicitScans; return std::string("Scan"); });
+	settings.Register(defs);
+	finish();
+	Check(!On("players","Ic.Login") && !On("players","Ic.LinkedLogin") &&
+	      !std::strcmp(Find("Section.Local").label,"Create local player") && On("players","Ic.Anonymous"),
+	      "No empty login action before setup");
+	Toggle("Local.Add");
+	SetText("Local.Name","Riley"); SetText("Local.Initials","RLY");
+	Toggle("Local.Save");
+	Check(created && !std::strcmp(Find("Ic.Login").label,"Log in as Riley (RLY)"),"First local player becomes the default");
+	settings.PairedLoginKey(true); settings.PairedLoginKey(false);
+	Check(logins == 2 && pairedLogins == 2,"Local shortcut reads runtime mode");
+	Toggle("Ic.UseOnline");
+	settings.PairedLoginKey(true); settings.PairedLoginKey(false);
+	Check(logins == 2 && pairedLogins == 3 && !On("players","Ic.Login"),"Kiki IC shortcut never falls back to local");
+	Toggle("Local.Login");
+	Check(explicitScans == 1 && online,"Local players can join without disabling online players");
+	owner = true;
+	sheet.BeginEdit(sheet.context);
+	Check(!std::strcmp(Find("Ic.LinkedLogin").label,"Log in as Alex (AX)"),"Refresh the paired owner on entry");
+	Toggle("Ic.Records"); finish();
+	Check(On("account","Results.Next") && !On("local","Results.1") &&
+	      std::strstr(Find("Results.1").label,"P3 / Final 19,876,543,210"),"Full game score and reported slot");
+	Toggle("Results.Next");
+	Check(!On("account","Results.Next") && On("account","Results.Prev") &&
+	      std::strstr(Find("Results.1").label, "BALL 4"),"Show remaining awards");
+	Toggle("Local.Recent"); finish();
+	Check(!On("account","Results.1") && std::strstr(Find("Results.1").label, "Best 9,876"),"Separate local records");
+	Toggle("Guests.Invite"); finish();
+	Check(On("guests","Guests.Save") && std::strstr(Find("Guests.Code").label,"7AGK"),"Invite visitors");
+	Toggle("Guests.Save"); finish();
+	Check(saved && !On("guests","Guests.Save"),"Save a visitor once");
+	Toggle("Guests.Remove");
+	Check(!removed && On("guests","Guests.Keep"),"Confirm removal before revoking access");
+	Toggle("Guests.Remove"); finish();
+	Check(removed && !On("guests","Guests.Picker"),"Removed visitor is no longer listed");
+	Toggle("Local.Mode");
+	Check(!online && !On("account","Ic.Pair"),"Local-only mode hides network actions");
+	settings.Unload();
+#endif
+	std::puts("PASS: player actions, native subpages, retained host settings, capability resets and legacy support");
 }

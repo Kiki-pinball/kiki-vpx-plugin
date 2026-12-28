@@ -139,7 +139,7 @@ MSGPI_STRING_VAL_SETTING(nodeLcdBankPathProp, "NodeLcdBankPath", "Node LCD frame
 MSGPI_STRING_VAL_SETTING(playerUuidProp, "PlayerUuid", "IC player UUID",
    "Canonical Insider Connected player UUID used by new runtime sessions", true, "", 40);
 MSGPI_BOOL_VAL_SETTING(controlProp, "Control", "Enable debug control server",
-   "Serve the debug ControlProtocol so Kiki --connect can attach (off by default)", true, false);
+   "Gadget uses this to attach to a running table for live diagnostics and controls. Off by default.", true, false);
 MSGPI_STRING_VAL_SETTING(controlPortProp, "ControlPort", "Debug control port",
    "TCP port for the debug control server (used when Control is on)", true, "47800", 16);
 MSGPI_STRING_VAL_SETTING(controlBindAddressProp, "ControlBindAddress",
@@ -154,12 +154,18 @@ MSGPI_BOOL_VAL_SETTING(showStartupMessagesProp, "ShowStartupMessages", "Show sta
    "Show initialization messages on this table's main display; changes apply on the next start", true, true);
 MSGPI_STRING_VAL_SETTING(debugPathProp, "DebugPath", "Debug Path",
    "Folder where debug run logs are stored (defaults to <prefs>/kiki)", true, "", 1024);
-MSGPI_BOOL_VAL_SETTING(icLoginKeyProp, "IcPairedLoginKey", "Use Add Credit 2 for paired login",
-   "Use the VPX Add Credit 2 binding for Log in paired player during Kiki games. This replaces its credit action.",
+MSGPI_BOOL_VAL_SETTING(icLoginKeyProp, "IcPairedLoginKey", "Player Login on Add Credit 2",
+   "Use Add Credit 2 to log in the default local player or Kiki IC owner. Replaces its credit action.",
    true, false);
+#ifdef KIKI_IC_MODE
+MSGPI_BOOL_VAL_SETTING(icInviteKeyProp, "IcInviteKey", "Hold Add Credit 2 to invite",
+   "Hold for one second and release to invite guests. Tap for Player Login. Replaces Add Credit 2.",
+   true, false);
+std::chrono::steady_clock::time_point loginPressed {};
+#endif
 MSGPI_BOOL_VAL_SETTING(icOnlineProp, "IcOnline",
-   "Local Insider Connected online",
-   "Let the in-process Insider Connected service answer as connected; off by default unless enabled for the launch",
+   "Enable player login",
+   "Enable the simulated card reader on supported games. Restart the table after changing this setting.",
    true, false);
 MSGPI_BOOL_VAL_SETTING(fastFlippersProp, "FastFlippers", "Fast flippers",
    "Immediate player flippers on opted-in tables with a supported runtime rule; otherwise use normal game outputs", true, false);
@@ -727,6 +733,9 @@ void RegisterSettings()
 		&imagesPathProp, &statesPathProp, &nodeLcdBankPathProp,
 		&debugProp, &debugPathProp, &controlProp, &controlPortProp, &controlBindAddressProp,
 		&showStartupMessagesProp };
+#ifdef KIKI_IC_MODE
+	settings.push_back(&icInviteKeyProp);
+#endif
 	MsgSettingDef* extra = nullptr;
 	for (auto* setting : settings)
 		msgApi->RegisterSetting(endpointId, setting);
@@ -752,6 +761,23 @@ void MSGPIAPI OnIcKey(const unsigned int, void*, void* data)
 	auto* event = static_cast<VPXActionEvent*>(data);
 	if (!event || event->action != VPXACTION_AddCredit2 || !icLoginKeyProp_Val || !runtime.Running()) return;
 	event->enableVPXProcessing = 0;
+#ifdef KIKI_IC_MODE
+	if (icInviteKeyProp_Val) {
+		const auto now = std::chrono::steady_clock::now();
+		if (event->isPressed) {
+			if (loginPressed == decltype(loginPressed){}) loginPressed = now;
+		} else if (loginPressed != decltype(loginPressed){}) {
+			const auto held = now - loginPressed;
+			loginPressed = {};
+			if (held >= std::chrono::seconds(1)) settingsUI.InvitePlayers();
+			else {
+				settingsUI.PairedLoginKey(true);
+				settingsUI.PairedLoginKey(false);
+			}
+		}
+		return;
+	}
+#endif
 	settingsUI.PairedLoginKey(event->isPressed != 0);
 }
 
@@ -759,6 +785,9 @@ void MSGPIAPI OnVpxGameEnd(const unsigned int, void*, void*)
 {
 	StopGame();
 	settingsUI.ResetTable();
+#ifdef KIKI_IC_MODE
+	loginPressed = {};
+#endif
 	scriptContributed = false;
 	runtime.ConfigureDisplayRegions("", nullptr);
 }
@@ -933,12 +962,21 @@ MSGPI_EXPORT void MSGPIAPI KikiPluginLoad(const uint32_t sessionId, const MsgPlu
 
 	TopperLoad(msgApi, vpxApi, endpointId);
 	settingsUI.Load(msgApi, endpointId);
-	settingsUI.SetIcActions([] { return runtime.LogInActivePlayer(); }, kiki_host_ic_pair, [] {
+	settingsUI.SetIcActions([] {
+#ifdef KIKI_IC_MODE
+		auto players = HostRecord<kiki_host_ic_pair_state>();
+		const auto directory = runtime.PlayerStateDirectory();
+		if (!kiki_host_ic_pair(KIKI_IC_PLAYERS, directory.c_str(), &players) && *players.uuid && *players.avatar)
+			return runtime.LogInActivePlayer(players.uuid);
+#endif
+		return runtime.LogInActivePlayer();
+	}, kiki_host_ic_pair, [] {
 		auto profile = HostRecord<kiki_host_ic_pair_state>();
 		if (kiki_host_ic_pair(KIKI_IC_PROFILE, nullptr, &profile))
 			return std::string("Pair a cabinet first.");
-		return runtime.LogInActivePlayer(profile.uuid);
-	});
+		return runtime.LogInActivePlayer(profile.uuid, true);
+	}, [] { return runtime.PlayerStateDirectory(); },
+	   [](const char* uuid) { return runtime.LogInActivePlayer(uuid); });
 	RegisterSettings();
 
 	onAudioUpdateMsgId = msgApi->GetMsgID(CTLPI_NAMESPACE, CTLPI_AUDIO_ON_UPDATE_MSG);

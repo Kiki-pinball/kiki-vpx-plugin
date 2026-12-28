@@ -372,13 +372,21 @@ bool KikiRuntime::DeviceStateAvailable() const
 	return m_session != nullptr || m_systemControls;
 }
 
-std::string KikiRuntime::LogInActivePlayer(const char* paired)
+std::string KikiRuntime::PlayerStateDirectory() const
 {
 	std::lock_guard<std::mutex> lifecycle(m_lifecycleMutex);
-	if (!m_session || m_config.systemId != "spike2") return "Start a SPIKE 2 game to log in.";
-	if (!m_config.icOnline) return "Enable local Insider Connected and restart the game.";
-	const auto payload = paired ? std::string(paired) : LocalPlayer::LoginPayload(PathFromUtf8(m_config.statePath.c_str()), m_config.playerUuid);
-	if (payload.empty()) return "No active player. Check the local IC profile or select a player in Gadget.";
+	return m_session ? m_config.statePath : std::string();
+}
+
+std::string KikiRuntime::LogInActivePlayer(const char* uuid, bool online)
+{
+	std::lock_guard<std::mutex> lifecycle(m_lifecycleMutex);
+	if (!m_session || (m_config.systemId != "spike2" && m_config.systemId != "spike3"))
+		return "Start a supported SPIKE 2 or SPIKE 3 table to log in.";
+	if (!m_config.icOnline) return "Enable player login and restart the table.";
+	if (online && !m_config.recordScores) return "Testing only. Start a table in Play mode to use Kiki IC.";
+	const auto payload = uuid ? std::string(uuid) : LocalPlayer::LoginPayload(PathFromUtf8(m_config.statePath.c_str()), m_config.playerUuid);
+	if (payload.empty()) return "Create or select a default player under Local players.";
 	return QueueQrScanLocked(payload, nullptr) ? "Login sent. Check the player on the game display."
 	                                         : "Login rejected. Check that the game is ready to scan.";
 }

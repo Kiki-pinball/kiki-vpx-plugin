@@ -225,27 +225,36 @@ An explicit IC environment value overrides
 These choices apply when the runtime starts; changing the launch environment
 afterward does not change an already running session.
 
-In VPX 10.9, open **Kiki > Game > Log in active player** during a SPIKE 2
-game with local IC enabled. This sends one scan. With a shared player store,
-VPX reads Gadget's active selection at each login. If that store is missing
-or invalid, login stops. Standalone games can use the existing `PlayerUuid`
-setting or the local `player_profile.conf` when no shared store is configured.
-Local login works offline.
+In VPX 10.9, open **Plugin Settings → Kiki → Players & Login**.
+On a supported SPIKE 2 or SPIKE 3 table, turn on **Enable player login**
+and restart the table if needed. You can always play without signing in.
 
-**Pair cabinet** displays a four-character code for **My cabinets** at
-ic.kiki-pinball.com. Enter it within two minutes, then confirm the displayed
-profile on the cabinet. Gadget and VPX share this identity across editions
-for the same operating system user. Pairing alone never logs in a player.
+- Choose **Create local player** for a private record on this computer.
+  The first player becomes the default. Under **Local players**, select
+  another player to log in, edit their details, change the default or
+  view their results. Logging in a friend leaves the default unchanged.
+- Choose **Connect to Kiki IC** and enable Kiki IC. Choose **Connect cabinet**,
+  then enter the four-character code under **Account → Connect cabinet** at
+  ic.kiki-pinball.com within two minutes. **Connect with approval** adds a
+  confirmation on the cabinet. Both hosts and editions share a cabinet
+  identity for the same operating system user. Pairing never logs in a player.
+- Use **Log in as** for the selected default or cabinet owner, or tap
+  **Log in** on the website. The game chooses the slot and decides how long
+  the login lasts. Local and online players can play together. Only results
+  for authenticated Kiki IC players can sync. Local history stays local.
+- While a connected table is running, open **Invite players** and choose
+  **Start inviting**. Friends enter the code under **Account → Join as a guest**.
+  Access lasts for the table session unless you grant permanent access.
+  Removing access blocks new logins. The game handles existing players.
+- **Player Login on Add Credit 2** is off by default. Enabling it replaces
+  that credit action during Kiki games. With the optional invite shortcut,
+  tap for login or hold for one second and release to start inviting.
 
-Choose **Log in paired player** to use the cached profile offline. While a
-SPIKE 2 game has local IC enabled, the owner can also request a scan from
-the cabinet card on the website. Check the game display for the actual
-player slot. Eligible personal bests and completed achievements for this
-profile sync during connected play. Game saves remain on the cabinet.
-
-**Use Add Credit 2 for paired login** is off by default. Enable it to assign
-the VPX Add Credit 2 binding to **Log in paired player** during Kiki games.
-While enabled, that binding no longer adds a credit in those games.
+Gadget is optional. The runtime manages the roster. A configured player
+store takes priority over the standalone player settings. Local play works
+offline. An already paired owner can use the cached profile in Kiki IC mode.
+Reports can sync when the cabinet next connects during eligible table play.
+Machine high scores and game save files stay on the cabinet.
 
 Kiki publishes the machine's display on the message bus and draws nothing
 itself, the same way PinMAME does. Any renderer, DMD device or colorizer that
@@ -511,19 +520,16 @@ and assets from the same package. The generated catalog identity must match.
 
 ## Organized add-on settings
 
-On hosts providing VPX's Paged UI API, Kiki's add-on page has expandable Game,
-Projection, Second screen, Topper, Files and Diagnostics sections. Select a
-section's `[+]` / `[-]` button to show or hide its controls. Projection appears
-only when the table configures display regions; Second screen appears only when
-the table declares support. Enabling **Show second screen** reveals its size and
-position options. Diagnostic connection/log paths and topper image placement
-appear only when the corresponding feature is in use. Hidden controls retain
-their saved values and existing `[Plugin.Kiki]` keys. Older hosts retain the
-legacy flat settings page.
+On hosts providing VPX's Paged UI API, open **Kiki** and choose **Players &
+Login**, **Game settings**, **Displays**, **Diagnostics** or **Advanced**.
+Projection and Second screen appear under Displays when the table supports
+them. Enabling **Show second screen** reveals its size and position options.
+File locations are under Advanced. Diagnostics includes the optional control
+server for Gadget. Older hosts retain the legacy flat settings page.
 
-VPX saves the controls currently displayed on a page. Save edited values before
-collapsing their section or turning off the feature that reveals them. Hiding a
-control keeps its current live value, but does not itself save it.
+Hidden controls retain their existing `[Plugin.Kiki]` keys. Save edited
+values before turning off the feature that reveals them. Hiding a control
+keeps its current live value without saving it.
 
 ## Projection brightness
 
