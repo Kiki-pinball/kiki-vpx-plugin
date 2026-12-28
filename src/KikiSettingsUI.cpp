@@ -34,8 +34,13 @@ void SettingsUI::Unload()
 	m_msg = nullptr;
 	m_login = m_linked = nullptr;
 	m_loginHeld = false;
-	m_pairState = 0;
+	m_pairState = m_pairAction = m_queuedPairAction = 0;
+	m_checkScheduled = false;
+	m_failedChecks = 0;
 	m_ticket.clear();
+	m_connectedId.clear();
+	m_connectedName.clear();
+	m_confirmRemove = false;
 	m_loginStatus.clear();
 	m_pairStatus.clear();
 	m_entries.clear();
@@ -46,6 +51,7 @@ void SettingsUI::SetIcActions(IcAction login, PairAction pair, IcAction linked)
 	m_login = login;
 	m_pair = pair;
 	m_linked = linked;
+	if (pair && linked) RequestPair(KIKI_IC_PROFILE);
 }
 
 void MSGPIAPI SettingsUI::Login(void* context)
@@ -74,8 +80,42 @@ void MSGPIAPI SettingsUI::LinkedLogin(void* context)
 void MSGPIAPI SettingsUI::Pair(void* context)
 {
 	auto& self = *static_cast<SettingsUI*>(context);
-	if (self.m_pairState != KIKI_IC_CODE)
-		self.RequestPair(self.m_pairState == KIKI_IC_PENDING ? KIKI_IC_ACCEPT : KIKI_IC_BEGIN);
+	if (self.m_pairState == KIKI_IC_PENDING) self.RequestPair(KIKI_IC_ACCEPT);
+	else if (self.m_pairState != KIKI_IC_CODE) {
+#ifdef KIKI_IC_CONNECT
+		self.RequestPair(KIKI_IC_CONNECT);
+#else
+		self.RequestPair(KIKI_IC_BEGIN);
+#endif
+	}
+}
+
+void MSGPIAPI SettingsUI::WithApproval(void* context)
+{
+	static_cast<SettingsUI*>(context)->RequestPair(KIKI_IC_BEGIN);
+}
+
+void MSGPIAPI SettingsUI::RemoveConnection(void* context)
+{
+#ifdef KIKI_IC_DISCONNECT
+	auto& self = *static_cast<SettingsUI*>(context);
+	if (self.m_connectedId.empty() || self.m_pairWorker.joinable()) return;
+	if (!self.m_confirmRemove) {
+		self.m_confirmRemove = true;
+		self.m_pairStatus = "Disconnect @" + self.m_connectedName + "? Profile, scores and saves will stay.";
+		self.Refresh();
+	} else {
+		self.m_confirmRemove = false;
+		self.RequestPair(KIKI_IC_DISCONNECT);
+	}
+#endif
+}
+
+void MSGPIAPI SettingsUI::KeepConnection(void* context)
+{
+	auto& self = *static_cast<SettingsUI*>(context);
+	self.m_confirmRemove = false;
+	self.RequestPair(KIKI_IC_PROFILE);
 }
 
 void MSGPIAPI SettingsUI::CancelPair(void* context)
@@ -86,15 +126,36 @@ void MSGPIAPI SettingsUI::CancelPair(void* context)
 void MSGPIAPI SettingsUI::CheckPair(void* context)
 {
 	auto& self = *static_cast<SettingsUI*>(context);
+	self.m_checkScheduled = false;
 	if (self.m_pairState == KIKI_IC_CODE || self.m_pairState == KIKI_IC_PENDING) self.RequestPair(KIKI_IC_CHECK);
 }
 
 void SettingsUI::RequestPair(uint32_t action)
 {
-	if (!m_pair || m_pairWorker.joinable()) return;
-	if (action != KIKI_IC_CHECK) m_pairStatus = "Contacting Kiki IC...";
+	if (!m_pair) return;
+	if (m_pairWorker.joinable()) {
+		// A poll can overlap an explicit decision. Keep only the first click.
+		if (m_pairAction == KIKI_IC_CHECK && !m_queuedPairAction &&
+		    (action == KIKI_IC_ACCEPT || action == KIKI_IC_CANCEL)) {
+			m_queuedPairAction = action;
+			m_pairStatus = action == KIKI_IC_ACCEPT ? "Accepting pairing..." : "Cancelling pairing...";
+			Refresh();
+		}
+		return;
+	}
+	m_pairAction = action;
+	if (action != KIKI_IC_CHECK) m_pairStatus = action == KIKI_IC_ACCEPT ? "Accepting pairing..." :
+		action == KIKI_IC_CANCEL ? "Cancelling pairing..." : "Requesting a code...";
+	auto argument = m_ticket;
+	if (action == KIKI_IC_PROFILE) m_pairStatus.clear();
+#ifdef KIKI_IC_DISCONNECT
+	if (action == KIKI_IC_DISCONNECT) {
+		argument = m_connectedId;
+		m_pairStatus = "Disconnecting...";
+	}
+#endif
 	try {
-		m_pairWorker = std::thread([this, action, pair=m_pair, ticket=m_ticket] {
+		m_pairWorker = std::thread([this, action, pair=m_pair, ticket=argument] {
 			m_pairResult = {};
 			m_pairResult.size = sizeof(m_pairResult);
 			m_pairResult.abi = KIKI_HOST_ABI;
@@ -102,7 +163,7 @@ void SettingsUI::RequestPair(uint32_t action)
 			m_msg->RunOnMainThread(m_endpoint, 0, PairReady, this);
 		});
 	} catch (...) { m_pairStatus = "Pairing unavailable. Try again."; }
-	Refresh();
+	if (action != KIKI_IC_PROFILE) Refresh();
 }
 
 void MSGPIAPI SettingsUI::PairReady(void* context)
@@ -110,11 +171,46 @@ void MSGPIAPI SettingsUI::PairReady(void* context)
 	auto& self = *static_cast<SettingsUI*>(context);
 	if (!self.m_pairWorker.joinable()) return;
 	self.m_pairWorker.join();
-	self.m_pairState = self.m_pairResult.state;
-	self.m_ticket = self.m_pairResult.ticket;
-	self.m_pairStatus = self.m_pairState ? self.m_pairResult.message : "Pairing unavailable. Try again.";
-	if (self.m_pair && (self.m_pairState == KIKI_IC_CODE || self.m_pairState == KIKI_IC_PENDING))
+	const auto decision = self.m_queuedPairAction;
+	self.m_queuedPairAction = 0;
+	const bool failedCheck = !self.m_pairResult.state && self.m_pairAction == KIKI_IC_CHECK;
+	const bool sameTicket = failedCheck || self.m_ticket == self.m_pairResult.ticket;
+	if (failedCheck && ++self.m_failedChecks <= 2) {
+		// A failed poll tells us nothing about whether the server consumed the code.
+		self.m_pairStatus = "Cannot check pairing. Retrying...";
+	} else {
+		self.m_failedChecks = 0;
+		self.m_pairState = self.m_pairResult.state;
+		self.m_ticket = self.m_pairResult.ticket;
+		self.m_pairStatus = self.m_pairState ? self.m_pairResult.message :
+			"Could not confirm pairing status. Check the website before retrying.";
+	}
+	if (self.m_pairState == KIKI_IC_LINKED) {
+		self.m_connectedId = self.m_pairResult.uuid;
+		self.m_connectedName = self.m_pairResult.username;
+	} else if (self.m_pairAction == KIKI_IC_PROFILE) {
+		self.m_connectedId.clear();
+		self.m_connectedName.clear();
+		self.m_pairStatus.clear();
+	}
+#ifdef KIKI_IC_DISCONNECT
+	if (self.m_pairAction == KIKI_IC_DISCONNECT) {
+		if (self.m_pairState == KIKI_IC_CLOSED) {
+			self.m_connectedId.clear();
+			self.m_connectedName.clear();
+		} else self.m_pairStatus = "Disconnect not confirmed. Check your connection and retry.";
+	}
+#endif
+	const bool active = self.m_pairState == KIKI_IC_CODE || self.m_pairState == KIKI_IC_PENDING;
+	if (self.m_pair && active && (decision == KIKI_IC_CANCEL ||
+	    (decision == KIKI_IC_ACCEPT && self.m_pairState == KIKI_IC_PENDING && sameTicket))) {
+		self.RequestPair(decision);
+		return;
+	}
+	if (self.m_pair && active && !self.m_checkScheduled) {
+		self.m_checkScheduled = true;
 		self.m_msg->RunOnMainThread(self.m_endpoint, 2.0, CheckPair, &self);
+	}
 	if (self.m_ui) self.m_ui->RequestSheetRefresh(self.m_endpoint, "settings");
 }
 
@@ -274,13 +370,23 @@ std::vector<PagedUIItemDef> SettingsUI::Items()
 			if (m_pair) {
 				const bool pending = m_pairState == KIKI_IC_PENDING;
 				const bool waiting = m_pairState == KIKI_IC_CODE;
-				if (waiting)
+				if (m_confirmRemove) {
+					action("Ic.Keep", "Keep connection", "Cancel removal", KeepConnection, "Ic.PairStatus", m_pairStatus);
+					action("Ic.Disconnect", "Disconnect", "Only remove the displayed link", RemoveConnection, "", {});
+				} else if (waiting) {
 					action("Ic.Cancel", "Cancel pairing", "End this request", CancelPair, "Ic.PairStatus", m_pairStatus);
-				else
-					action("Ic.Pair", pending ? "Accept pairing" : "Pair cabinet",
-					       "Connect this cabinet at ic.kiki-pinball.com", Pair, "Ic.PairStatus", m_pairStatus);
-				if (pending)
+				} else if (pending) {
+					action("Ic.Pair", "Accept pairing", "Approve this player", Pair, "Ic.PairStatus", m_pairStatus);
 					action("Ic.Cancel", "Decline", "End this request", CancelPair, "", {});
+				} else {
+					action("Ic.Pair", m_connectedId.empty() ? "Connect cabinet" : "Re-pair cabinet",
+					       "Enter the code at ic.kiki-pinball.com", Pair, "Ic.PairStatus", m_pairStatus);
+#ifdef KIKI_IC_CONNECT
+					action("Ic.Approval", "Connect with approval", "Review the player before connecting", WithApproval, "", {});
+					if (!m_connectedId.empty())
+						action("Ic.Remove", "Remove connection", "Disconnect this cabinet only", RemoveConnection, "", {});
+#endif
+				}
 			}
 		}
 		for (auto& entry : m_entries) {
@@ -341,7 +447,11 @@ void MSGPIAPI SettingsUI::ToggleSection(void* context)
 	auto& action = *static_cast<SectionAction*>(context);
 	auto& expanded = action.owner->m_expanded[static_cast<size_t>(action.section)];
 	expanded = !expanded;
-	action.owner->Refresh();
+	auto& self = *action.owner;
+	if (expanded && action.section == Section::Game && !self.m_confirmRemove &&
+	    self.m_pairState != KIKI_IC_CODE && self.m_pairState != KIKI_IC_PENDING && !self.m_pairWorker.joinable())
+		self.RequestPair(KIKI_IC_PROFILE);
+	self.Refresh();
 }
 int MSGPIAPI SettingsUI::GetInt(void* context)
 {

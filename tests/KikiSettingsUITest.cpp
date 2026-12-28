@@ -83,9 +83,11 @@ void MSGPIAPI Broadcast(unsigned int, unsigned int, void* data)
 void MSGPIAPI Release(unsigned int) {}
 const auto mainThread = std::this_thread::get_id();
 std::promise<std::pair<msgpi_timer_callback, void*>> pending;
-int logins = 0, requests = 0, pairedLogins = 0;
+msgpi_timer_callback poll = nullptr;
+void* pollContext = nullptr;
+int logins = 0, requests = 0, pairedLogins = 0, decisions = 0, checks = 0;
 void MSGPIAPI Run(unsigned int, double delay, msgpi_timer_callback callback, void* context) {
-	if (delay > 0) return;
+	if (delay > 0) { poll = callback; pollContext = context; return; }
 	if (std::this_thread::get_id() == mainThread) callback(context);
 	else pending.set_value({callback, context});
 }
@@ -103,9 +105,40 @@ int main()
 	Kiki::SettingsUI settings;
 	settings.Load(&msg, 9);
 	settings.SetIcActions([] { ++logins; return std::string("Scan queued"); },
-	                      [](uint32_t action, const char*, kiki_host_ic_pair_state* result) -> int32_t {
-		                      Check(action == KIKI_IC_BEGIN, "Request one code");
-		                      ++requests;
+	                      [](uint32_t action, const char* ticket, kiki_host_ic_pair_state* result) -> int32_t {
+		                      if (action == KIKI_IC_PROFILE) return KIKI_HOST_NOT_FOUND;
+#ifdef KIKI_IC_CONNECT
+		                      if (action == KIKI_IC_CONNECT) {
+			                      result->state = KIKI_IC_CODE;
+			                      std::strcpy(result->ticket, "direct");
+			                      std::strcpy(result->message, "K7PM");
+			                      return 0;
+		                      }
+		                      if (action == KIKI_IC_CHECK && !std::strcmp(ticket, "direct")) {
+			                      result->state = KIKI_IC_LINKED;
+			                      std::strcpy(result->uuid, "player-id");
+			                      std::strcpy(result->username, "roger");
+			                      std::strcpy(result->message, "Connected to Roger");
+			                      return 0;
+		                      }
+		                      if (action == KIKI_IC_DISCONNECT) {
+			                      Check(!std::strcmp(ticket, "player-id"), "Remove only the displayed player");
+			                      result->state = KIKI_IC_CLOSED;
+			                      std::strcpy(result->message, "Disconnected");
+			                      return 0;
+		                      }
+#endif
+		                      if (action == KIKI_IC_BEGIN) ++requests;
+		                      else Check(!std::strcmp(ticket, "approval"), "Keep the confirmation ticket");
+		                      if (action == KIKI_IC_CHECK && ++checks == 1) return KIKI_HOST_IO_ERROR;
+		                      if (action == KIKI_IC_ACCEPT) {
+			                      ++decisions;
+			                      result->state = KIKI_IC_LINKED;
+			                      std::strcpy(result->message, "Paired with @roger");
+			                      return 0;
+		                      }
+		                      Check(action == KIKI_IC_BEGIN || action == KIKI_IC_CHECK, "First click wins");
+		                      std::strcpy(result->ticket, "approval");
 		                      result->state = KIKI_IC_PENDING;
 		                      std::strcpy(result->message, "Confirm @roger");
 		                      return 0;
@@ -113,14 +146,55 @@ int main()
 	const std::vector<MsgSettingDef*> defs { &preview, &x, &y, &size, &brightness, &debug, &debugPath,
 		&control, &port, &ic, &fast, &uuid, &image, &video, &layout, &rect, &images };
 	settings.Register(defs);
+	auto finish = [] {
+		auto callback = pending.get_future().get();
+		callback.first(callback.second);
+		pending = {};
+	};
+	finish(); // Cached profile lookup.
 	Check(registrations == 1, "Sheet registered");
 	Check(Visible("Ic.Pair") && Visible("Ic.Login") && !logins && !requests, "IC requires an explicit action");
+#ifdef KIKI_IC_CONNECT
+	Toggle("Ic.Pair");
+	finish();
+	Check(poll && !std::strcmp(Find("Ic.PairStatus").label, "K7PM"), "Direct connect shows the code");
+	poll(pollContext);
+	finish();
+	Check(Visible("Ic.Remove") && !std::strcmp(Find("Ic.PairStatus").label, "Connected to Roger") &&
+	      !decisions && !pairedLogins, "Direct match needs no approval and sends no login");
+	Toggle("Ic.Remove");
+	Check(Visible("Ic.Keep") && std::strstr(Find("Ic.PairStatus").label, "@roger"), "Identify the connection first");
+	Toggle("Ic.Disconnect");
+	finish();
+	Check(!std::strcmp(Find("Ic.PairStatus").label, "Disconnected"), "Connection removed");
+	Toggle("Ic.Approval");
+	Toggle("Ic.Approval");
+#else
 	Toggle("Ic.Pair");
 	Toggle("Ic.Pair");
+#endif
 	auto [done, context] = pending.get_future().get();
 	done(context);
 	Check(!logins && requests == 1 && Visible("Ic.Cancel") && !std::strcmp(Find("Ic.PairStatus").label, "Confirm @roger"),
 	      "One pairing request, no automatic login");
+	Check(poll != nullptr, "Poll scheduled");
+	pending = {};
+	poll(pollContext);
+	auto failed = pending.get_future().get();
+	failed.first(failed.second);
+	Check(std::strstr(Find("Ic.PairStatus").label, "Retrying") && Visible("Ic.Cancel"), "Transient error keeps ticket");
+	pending = {};
+	poll(pollContext);
+	Toggle("Ic.Pair");
+	Toggle("Ic.Cancel");
+	auto completePoll = pending.get_future().get();
+	pending = {};
+	completePoll.first(completePoll.second);
+	Check(!std::strcmp(Find("Ic.PairStatus").label, "Accepting pairing..."), "Decision retained during poll");
+	auto completeAccept = pending.get_future().get();
+	completeAccept.first(completeAccept.second);
+	Check(decisions == 1 && !std::strcmp(Find("Ic.PairStatus").label, "Paired with @roger"),
+	      "Accept is handled once after the poll");
 	Toggle("Ic.Login");
 	Check(logins == 1 && requests == 1 && !std::strcmp(Find("Ic.LoginStatus").label, "Scan queued"),
 	      "Local login does not request a code");
