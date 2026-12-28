@@ -24,6 +24,7 @@ void SettingsUI::Load(const MsgPluginAPI* api, unsigned int endpoint)
 
 void SettingsUI::Unload()
 {
+	m_pair = nullptr;
 	if (m_pairWorker.joinable()) m_pairWorker.join();
 	if (m_msg)
 		m_msg->FlushPendingCallbacks(m_endpoint);
@@ -31,16 +32,20 @@ void SettingsUI::Unload()
 		m_ui->UnregisterSheet(m_endpoint, "settings");
 	m_ui = nullptr;
 	m_msg = nullptr;
-	m_login = m_pair = nullptr;
+	m_login = m_linked = nullptr;
+	m_loginHeld = false;
+	m_pairState = 0;
+	m_ticket.clear();
 	m_loginStatus.clear();
 	m_pairStatus.clear();
 	m_entries.clear();
 }
 
-void SettingsUI::SetIcActions(IcAction login, IcAction pair)
+void SettingsUI::SetIcActions(IcAction login, PairAction pair, IcAction linked)
 {
 	m_login = login;
 	m_pair = pair;
+	m_linked = linked;
 }
 
 void MSGPIAPI SettingsUI::Login(void* context)
@@ -51,27 +56,65 @@ void MSGPIAPI SettingsUI::Login(void* context)
 	self.Refresh();
 }
 
+void SettingsUI::PairedLoginKey(bool pressed)
+{
+	if (pressed == m_loginHeld) return;
+	m_loginHeld = pressed;
+	if (pressed && m_linked) LinkedLogin(this);
+}
+
+void MSGPIAPI SettingsUI::LinkedLogin(void* context)
+{
+	auto& self = *static_cast<SettingsUI*>(context);
+	try { self.m_loginStatus = self.m_linked(); }
+	catch (...) { self.m_loginStatus = "Could not load the paired player."; }
+	self.Refresh();
+}
+
 void MSGPIAPI SettingsUI::Pair(void* context)
 {
 	auto& self = *static_cast<SettingsUI*>(context);
-	if (self.m_pairWorker.joinable()) return;
-	self.m_pairStatus = "Requesting a pairing code...";
+	if (self.m_pairState != KIKI_IC_CODE)
+		self.RequestPair(self.m_pairState == KIKI_IC_PENDING ? KIKI_IC_ACCEPT : KIKI_IC_BEGIN);
+}
+
+void MSGPIAPI SettingsUI::CancelPair(void* context)
+{
+	static_cast<SettingsUI*>(context)->RequestPair(KIKI_IC_CANCEL);
+}
+
+void MSGPIAPI SettingsUI::CheckPair(void* context)
+{
+	auto& self = *static_cast<SettingsUI*>(context);
+	if (self.m_pairState == KIKI_IC_CODE || self.m_pairState == KIKI_IC_PENDING) self.RequestPair(KIKI_IC_CHECK);
+}
+
+void SettingsUI::RequestPair(uint32_t action)
+{
+	if (!m_pair || m_pairWorker.joinable()) return;
+	if (action != KIKI_IC_CHECK) m_pairStatus = "Contacting Kiki IC...";
 	try {
-		self.m_pairWorker = std::thread([&self] {
-			try { self.m_pairResult = self.m_pair(); }
-			catch (...) { self.m_pairResult = "Pairing unavailable. Try again."; }
-			self.m_msg->RunOnMainThread(self.m_endpoint, 0, PairReady, &self);
+		m_pairWorker = std::thread([this, action, pair=m_pair, ticket=m_ticket] {
+			m_pairResult = {};
+			m_pairResult.size = sizeof(m_pairResult);
+			m_pairResult.abi = KIKI_HOST_ABI;
+			if (pair(action, ticket.c_str(), &m_pairResult)) m_pairResult.state = 0;
+			m_msg->RunOnMainThread(m_endpoint, 0, PairReady, this);
 		});
-	} catch (...) { self.m_pairStatus = "Pairing unavailable. Try again."; }
-	self.Refresh();
+	} catch (...) { m_pairStatus = "Pairing unavailable. Try again."; }
+	Refresh();
 }
 
 void MSGPIAPI SettingsUI::PairReady(void* context)
 {
 	auto& self = *static_cast<SettingsUI*>(context);
-	if (!self.m_pairWorker.joinable()) return; // Unload already joined and is flushing.
+	if (!self.m_pairWorker.joinable()) return;
 	self.m_pairWorker.join();
-	self.m_pairStatus = std::move(self.m_pairResult);
+	self.m_pairState = self.m_pairResult.state;
+	self.m_ticket = self.m_pairResult.ticket;
+	self.m_pairStatus = self.m_pairState ? self.m_pairResult.message : "Pairing unavailable. Try again.";
+	if (self.m_pair && (self.m_pairState == KIKI_IC_CODE || self.m_pairState == KIKI_IC_PENDING))
+		self.m_msg->RunOnMainThread(self.m_endpoint, 2.0, CheckPair, &self);
 	if (self.m_ui) self.m_ui->RequestSheetRefresh(self.m_endpoint, "settings");
 }
 
@@ -124,8 +167,8 @@ void SettingsUI::SetSecondScreenAvailable(bool value)
 
 void SettingsUI::ResetTable()
 {
+	m_loginHeld = false;
 	m_loginStatus.clear();
-	m_pairStatus.clear();
 	SetProjectionAvailable(false);
 	SetSecondScreenAvailable(false);
 	SetFastFlippersAvailable(false);
@@ -226,8 +269,19 @@ std::vector<PagedUIItemDef> SettingsUI::Items()
 			};
 			if (m_login) action("Ic.Login", "Log in active player", "Scan the selected local player into this SPIKE 2 game",
 			                    Login, "Ic.LoginStatus", m_loginStatus);
-			if (m_pair) action("Ic.Pair", "Pair cabinet", "Get a five-minute code for My cabinets on ic.kiki-pinball.com",
-			                   Pair, "Ic.PairStatus", m_pairStatus);
+			if (m_linked) action("Ic.LinkedLogin", "Log in paired player", "Use the cached Kiki profile",
+			                     LinkedLogin, "Ic.LinkedStatus", {});
+			if (m_pair) {
+				const bool pending = m_pairState == KIKI_IC_PENDING;
+				const bool waiting = m_pairState == KIKI_IC_CODE;
+				if (waiting)
+					action("Ic.Cancel", "Cancel pairing", "End this request", CancelPair, "Ic.PairStatus", m_pairStatus);
+				else
+					action("Ic.Pair", pending ? "Accept pairing" : "Pair cabinet",
+					       "Connect this cabinet at ic.kiki-pinball.com", Pair, "Ic.PairStatus", m_pairStatus);
+				if (pending)
+					action("Ic.Cancel", "Decline", "End this request", CancelPair, "", {});
+			}
 		}
 		for (auto& entry : m_entries) {
 			if (entry.section != section) continue;

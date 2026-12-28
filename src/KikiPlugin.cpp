@@ -32,7 +32,7 @@
 #include "KikiScoreEligibility.h"
 #include "KikiSaveProtection.h"
 #include "KikiSettingsUI.h"
-#include "KikiIcCabinet.h"
+#include "KikiHost.h"
 #include "KikiJson.h"
 
 #include <algorithm>
@@ -107,6 +107,7 @@ unsigned int getScriptApiMsgId = 0;
 unsigned int onAudioUpdateMsgId = 0;
 unsigned int onVpxGameStartMsgId = 0;
 unsigned int onVpxGameEndMsgId = 0;
+unsigned int onIcKeyMsgId = 0;
 unsigned int onB2SStateChangeMsgId = 0;
 std::unique_ptr<CtrlItemProvider<ControllerDef>> controllerProvider;
 std::unique_ptr<CtrlItemProvider<StateSrcId>> stateProvider;
@@ -153,6 +154,9 @@ MSGPI_BOOL_VAL_SETTING(showStartupMessagesProp, "ShowStartupMessages", "Show sta
    "Show initialization messages on this table's main display; changes apply on the next start", true, true);
 MSGPI_STRING_VAL_SETTING(debugPathProp, "DebugPath", "Debug Path",
    "Folder where debug run logs are stored (defaults to <prefs>/kiki)", true, "", 1024);
+MSGPI_BOOL_VAL_SETTING(icLoginKeyProp, "IcPairedLoginKey", "Use Add Credit 2 for paired login",
+   "Use the VPX Add Credit 2 binding for Log in paired player during Kiki games. This replaces its credit action.",
+   true, false);
 MSGPI_BOOL_VAL_SETTING(icOnlineProp, "IcOnline",
    "Local Insider Connected online",
    "Let the in-process Insider Connected service answer as connected; off by default unless enabled for the launch",
@@ -717,7 +721,7 @@ void DestroyAudioStream()
 void RegisterSettings()
 {
 	MsgSettingDef* fastFlippersSetting = &fastFlippersProp;
-	std::vector<MsgSettingDef*> settings { &icOnlineProp, &playerUuidProp,
+	std::vector<MsgSettingDef*> settings { &icOnlineProp, &icLoginKeyProp, &playerUuidProp,
 		fastFlippersSetting, &pauseWithVpxProp, &coilMinPulseProp, &projectionBrightnessProp,
 		&secondScreenPreviewProp, &secondScreenSizeProp, &secondScreenXProp, &secondScreenYProp,
 		&imagesPathProp, &statesPathProp, &nodeLcdBankPathProp,
@@ -741,6 +745,14 @@ void MSGPIAPI OnVpxGameStart(const unsigned int, void*, void*)
 	// Current VPX sends this after table Init. Preserve the authored display
 	// mapping and UI capabilities; the previous table was cleared at game end.
 	RegisterSettings();
+}
+
+void MSGPIAPI OnIcKey(const unsigned int, void*, void* data)
+{
+	auto* event = static_cast<VPXActionEvent*>(data);
+	if (!event || event->action != VPXACTION_AddCredit2 || !icLoginKeyProp_Val || !runtime.Running()) return;
+	event->enableVPXProcessing = 0;
+	settingsUI.PairedLoginKey(event->isPressed != 0);
 }
 
 void MSGPIAPI OnVpxGameEnd(const unsigned int, void*, void*)
@@ -921,13 +933,17 @@ MSGPI_EXPORT void MSGPIAPI KikiPluginLoad(const uint32_t sessionId, const MsgPlu
 
 	TopperLoad(msgApi, vpxApi, endpointId);
 	settingsUI.Load(msgApi, endpointId);
-	settingsUI.SetIcActions([] { return runtime.LogInActivePlayer(); }, [] {
-		return kiki::ic_cabinet::requestCode(std::string_view(KIKI_HOST_LIBRARY_NAME) != "kiki_runtime");
+	settingsUI.SetIcActions([] { return runtime.LogInActivePlayer(); }, kiki_host_ic_pair, [] {
+		auto profile = HostRecord<kiki_host_ic_pair_state>();
+		if (kiki_host_ic_pair(KIKI_IC_PROFILE, nullptr, &profile))
+			return std::string("Pair a cabinet first.");
+		return runtime.LogInActivePlayer(profile.uuid);
 	});
 	RegisterSettings();
 
 	onAudioUpdateMsgId = msgApi->GetMsgID(CTLPI_NAMESPACE, CTLPI_AUDIO_ON_UPDATE_MSG);
 	onVpxGameStartMsgId = msgApi->GetMsgID(VPXPI_NAMESPACE, VPXPI_EVT_ON_GAME_START);
+	onIcKeyMsgId = msgApi->GetMsgID(VPXPI_NAMESPACE, VPXPI_EVT_ON_ACTION_CHANGED);
 	onVpxGameEndMsgId = msgApi->GetMsgID(VPXPI_NAMESPACE, VPXPI_EVT_ON_GAME_END);
 	onB2SStateChangeMsgId = msgApi->GetMsgID("B2S", "OnStateChange:1");
 
@@ -941,6 +957,7 @@ MSGPI_EXPORT void MSGPIAPI KikiPluginLoad(const uint32_t sessionId, const MsgPlu
 		msgApi, endpointId, CTLPI_AUDIO_GET_SRC_MSG, CTLPI_AUDIO_ON_SRC_CHG_MSG);
 
 	msgApi->SubscribeMsg(endpointId, onVpxGameStartMsgId, OnVpxGameStart, nullptr);
+	msgApi->SubscribeMsg(endpointId, onIcKeyMsgId, OnIcKey, nullptr);
 	msgApi->SubscribeMsg(endpointId, onVpxGameEndMsgId, OnVpxGameEnd, nullptr);
 
 	if (scriptApi)
@@ -967,9 +984,11 @@ MSGPI_EXPORT void MSGPIAPI KikiPluginUnload()
 
 	if (msgApi) {
 		msgApi->UnsubscribeMsg(onVpxGameStartMsgId, OnVpxGameStart, nullptr);
+		msgApi->UnsubscribeMsg(onIcKeyMsgId, OnIcKey, nullptr);
 		msgApi->UnsubscribeMsg(onVpxGameEndMsgId, OnVpxGameEnd, nullptr);
 		msgApi->ReleaseMsgID(onAudioUpdateMsgId);
 		msgApi->ReleaseMsgID(onVpxGameStartMsgId);
+		msgApi->ReleaseMsgID(onIcKeyMsgId);
 		msgApi->ReleaseMsgID(onVpxGameEndMsgId);
 		msgApi->ReleaseMsgID(onB2SStateChangeMsgId);
 		msgApi->ReleaseMsgID(getVpxApiMsgId);

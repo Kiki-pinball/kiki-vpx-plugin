@@ -83,8 +83,9 @@ void MSGPIAPI Broadcast(unsigned int, unsigned int, void* data)
 void MSGPIAPI Release(unsigned int) {}
 const auto mainThread = std::this_thread::get_id();
 std::promise<std::pair<msgpi_timer_callback, void*>> pending;
-int logins = 0, requests = 0;
-void MSGPIAPI Run(unsigned int, double, msgpi_timer_callback callback, void* context) {
+int logins = 0, requests = 0, pairedLogins = 0;
+void MSGPIAPI Run(unsigned int, double delay, msgpi_timer_callback callback, void* context) {
+	if (delay > 0) return;
 	if (std::this_thread::get_id() == mainThread) callback(context);
 	else pending.set_value({callback, context});
 }
@@ -102,7 +103,13 @@ int main()
 	Kiki::SettingsUI settings;
 	settings.Load(&msg, 9);
 	settings.SetIcActions([] { ++logins; return std::string("Scan queued"); },
-	                      [] { ++requests; return std::string("ABCD-2345"); });
+	                      [](uint32_t action, const char*, kiki_host_ic_pair_state* result) -> int32_t {
+		                      Check(action == KIKI_IC_BEGIN, "Request one code");
+		                      ++requests;
+		                      result->state = KIKI_IC_PENDING;
+		                      std::strcpy(result->message, "Confirm @roger");
+		                      return 0;
+	                      }, [] { ++pairedLogins; return std::string("Paired scan"); });
 	const std::vector<MsgSettingDef*> defs { &preview, &x, &y, &size, &brightness, &debug, &debugPath,
 		&control, &port, &ic, &fast, &uuid, &image, &video, &layout, &rect, &images };
 	settings.Register(defs);
@@ -112,11 +119,16 @@ int main()
 	Toggle("Ic.Pair");
 	auto [done, context] = pending.get_future().get();
 	done(context);
-	Check(!logins && requests == 1 && !std::strcmp(Find("Ic.PairStatus").label, "ABCD-2345"),
+	Check(!logins && requests == 1 && Visible("Ic.Cancel") && !std::strcmp(Find("Ic.PairStatus").label, "Confirm @roger"),
 	      "One pairing request, no automatic login");
 	Toggle("Ic.Login");
 	Check(logins == 1 && requests == 1 && !std::strcmp(Find("Ic.LoginStatus").label, "Scan queued"),
 	      "Local login does not request a code");
+	Toggle("Ic.LinkedLogin");
+	settings.PairedLoginKey(true);
+	settings.PairedLoginKey(true);
+	settings.PairedLoginKey(false);
+	Check(pairedLogins == 2 && logins == 1 && requests == 1, "Menu and key use one paired scan per press");
 	fast_Set(1);
 	Check(!Visible("FastFlippers"), "Saved enabled preference cannot opt an unsupported table in");
 	settings.SetFastFlippersAvailable(true);

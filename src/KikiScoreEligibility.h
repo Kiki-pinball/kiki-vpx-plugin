@@ -6,6 +6,8 @@
 #if defined(_WIN32)
 #include <windows.h>
 #include <shellapi.h>
+#elif defined(__linux__)
+#include <fstream>
 #endif
 
 namespace Kiki {
@@ -34,6 +36,17 @@ inline bool ScoreEligibleLaunch()
 	std::vector<std::wstring> arguments(argv, argv + count);
 	LocalFree(argv);
 	return ScoreEligibleArguments(arguments);
+#elif defined(__linux__)
+	// VPX's explicit play and edit switches are ASCII. Preserve argument
+	// boundaries even for a non-ASCII path, and fail closed on a partial read.
+	std::ifstream cmdline("/proc/self/cmdline", std::ios::binary);
+	std::vector<std::wstring> arguments;
+	std::string arg;
+	while (std::getline(cmdline, arg, '\0')) {
+		if (cmdline.eof()) return false;
+		arguments.emplace_back(arg.begin(), arg.end());
+	}
+	return cmdline.eof() && !cmdline.bad() && ScoreEligibleArguments(arguments);
 #else
 	// Until the adapter can attest the launch mode, do not record scores.
 	return false;

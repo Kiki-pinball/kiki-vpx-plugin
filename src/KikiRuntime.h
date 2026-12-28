@@ -200,7 +200,7 @@ public:
 	 * mirrored the same way, so read-back and restart replay agree. */
 	void QueueSwitchId(const std::string& manualId, bool closed, uint64_t holdMs = 0);
 	bool QueueQrScan(const std::string& payload, std::string* error);
-	std::string LogInActivePlayer();
+	std::string LogInActivePlayer(const char* paired = nullptr);
 
 	std::vector<OutputChange> DrainChangedLamps();
 	std::vector<OutputChange> DrainChangedSolenoids();

@@ -232,10 +232,20 @@ or invalid, login stops. Standalone games can use the existing `PlayerUuid`
 setting or the local `player_profile.conf` when no shared store is configured.
 Local login works offline.
 
-**Pair cabinet** requests a short code for **My cabinets** at
-ic.kiki-pinball.com. Use it within five minutes. Gadget and VPX share
-the cabinet on the same Windows account and edition. Pairing is optional
-and separate from game login. Progress stays local.
+**Pair cabinet** displays a four-character code for **My cabinets** at
+ic.kiki-pinball.com. Enter it within two minutes, then confirm the displayed
+profile on the cabinet. Gadget and VPX share this identity across editions
+for the same operating system user. Pairing alone never logs in a player.
+
+Choose **Log in paired player** to use the cached profile offline. While a
+SPIKE 2 game has local IC enabled, the owner can also request a scan from
+the cabinet card on the website. Check the game display for the actual
+player slot. Eligible personal bests and completed achievements for this
+profile sync during connected play. Game saves remain on the cabinet.
+
+**Use Add Credit 2 for paired login** is off by default. Enable it to assign
+the VPX Add Credit 2 binding to **Log in paired player** during Kiki games.
+While enabled, that binding no longer adds a credit in those games.
 
 Kiki publishes the machine's display on the message bus and draws nothing
 itself, the same way PinMAME does. Any renderer, DMD device or colorizer that
@@ -401,7 +411,7 @@ same account named by `PlayerUuid` when testing Insider Connected.
 
 ## Building
 
-Linux builds also require the libcurl development headers
+Building the runtime on Linux requires the libcurl development headers
 (`libcurl4-openssl-dev` on Ubuntu).
 
 Use the [project build guide](https://github.com/Kiki-pinball/kiki#build-locally). The plugin builds against one staged Kiki SDK and reads no engine sources. Use MSYS2 UCRT64 on Windows or Linux x64 with Ninja. From the parent of the `kiki` and `kiki-vpx-plugin` checkouts, run
@@ -470,7 +480,7 @@ the constraints that mapping pins down.
 
 ## Score eligibility and protected editor saves
 
-On Windows, only an explicit `-play <table.vpx>` launch records IC score
+On Windows and Linux, only an explicit `-play <table.vpx>` launch records IC score
 history or personal bests. Editor, bare-file and unknown launches do not;
 `-edit` overrides a conflicting `-play`. Other platform adapters currently
 leave eligibility off until they can attest their launch mode. This is a

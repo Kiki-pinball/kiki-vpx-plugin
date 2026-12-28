@@ -88,12 +88,6 @@ add_library(KikiPlugin MODULE "${vpx}/src/KikiPlugin.cpp" "${vpx}/src/KikiSettin
   "${vpx}/src/KikiTopper.cpp" "${vpx}/src/KikiTopperLayout.cpp" "${vpx}/src/KikiTopperScene.cpp"
   "${vpx}/src/KikiTopperVideo.cpp" "${vpx}/src/KikiMp4.cpp" "${vpx}/src/KikiFfmpegH264.cpp")
 target_link_libraries(KikiPlugin PRIVATE kiki_vpx kiki_ffmpeg_decoder)
-if(WIN32)
-  target_link_libraries(KikiPlugin PRIVATE winhttp bcrypt shell32 ole32 uuid)
-else()
-  find_package(CURL REQUIRED)
-  target_link_libraries(KikiPlugin PRIVATE CURL::libcurl)
-endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # FFmpeg's x86 assembly uses PC-relative references to its own constants.
   # Bind those symbols locally instead of exporting them from the VPX module.

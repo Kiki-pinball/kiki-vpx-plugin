@@ -2,6 +2,7 @@
 #pragma once
 
 #include "plugins/PagedUIPlugin.h"
+#include <kiki_host_catalog.h>
 
 #include <array>
 #include <atomic>
@@ -18,8 +19,10 @@ class SettingsUI {
 public:
 	void Load(const MsgPluginAPI* api, unsigned int endpoint);
 	using IcAction = std::string (*)();
-	void SetIcActions(IcAction login, IcAction pair);
+	using PairAction = decltype(&kiki_host_ic_pair);
+	void SetIcActions(IcAction login, PairAction pair, IcAction linked = nullptr);
 	void Unload();
+	void PairedLoginKey(bool pressed);
 	void Register(const std::vector<MsgSettingDef*>& settings, MsgSettingDef* diagnostic = nullptr);
 	void SetProjectionAvailable(bool available);
 	void SetSecondScreenAvailable(bool available);
@@ -39,8 +42,16 @@ private:
 	std::atomic<bool> m_projectionAvailable { false };
 	std::atomic<bool> m_secondScreenAvailable { false };
 	std::atomic<bool> m_fastFlippersAvailable { false };
-	IcAction m_login = nullptr, m_pair = nullptr;
-	std::string m_loginStatus, m_pairStatus, m_pairResult;
+	IcAction m_login = nullptr, m_linked = nullptr;
+	PairAction m_pair = nullptr;
+	std::string m_loginStatus, m_pairStatus, m_ticket;
+	uint32_t m_pairState = 0;
+	bool m_loginHeld = false;
+	kiki_host_ic_pair_state m_pairResult{};
+	void RequestPair(uint32_t);
+	static void MSGPIAPI CheckPair(void*);
+	static void MSGPIAPI CancelPair(void*);
+	static void MSGPIAPI LinkedLogin(void*);
 	std::thread m_pairWorker;
 	static void MSGPIAPI Login(void*);
 	static void MSGPIAPI Pair(void*);
