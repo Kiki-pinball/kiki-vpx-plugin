@@ -152,6 +152,7 @@ bool KikiRuntime::Start(const KikiRuntimeConfig& request, const ResolvedProfile&
 	m_hostState = KIKI_HOST_RUNNING;
 	if (UsesPreparedGame(profile)) return StartPrepared(config, host, error);
 	m_config = config;
+	ResetLaunchStartup();
 	m_host = host;
 	kiki::game_library::InstallationPaths installation;
 	try {
@@ -823,6 +824,9 @@ void KikiRuntime::RecordCoilEvent(uint32_t manualId, uint32_t value, uint32_t du
 {
 	if (manualId >= MAX_COILS || value > 255)
 		return;
+	// Drop loader kicks before both raw and filtered VPX delivery. Do not
+	// save an ON level that could be replayed by a later resynchronization.
+	if (m_holdLaunch && (manualId == 1 || manualId == 2)) return;
 	m_rawCoilState[manualId] = uint8_t(value);
 	m_rawCoilSeen[manualId] = true;
 	if (m_coilEventsEnabled) {
@@ -1138,11 +1142,12 @@ void KikiRuntime::AcceptMotorEvent(uint32_t manualId, uint32_t value)
 	}
 }
 
-void KikiRuntime::PumpOutputs()
+bool KikiRuntime::PumpOutputs()
 {
 	kiki_host_signal events[128];
 	uint32_t drained = 0;
-	while (kiki_host_read_signals(m_session, events, 128, sizeof(events[0]), &drained) == KIKI_HOST_OK && drained) {
+	int32_t signalStatus, coilStatus;
+	while ((signalStatus = kiki_host_read_signals(m_session, events, 128, sizeof(events[0]), &drained)) == KIKI_HOST_OK && drained) {
 		std::lock_guard<std::mutex> lock(m_stateMutex);
 		for (size_t i = 0; i < drained; i++) {
 			const kiki_host_signal& event = events[i];
@@ -1173,7 +1178,7 @@ void KikiRuntime::PumpOutputs()
 		memset(&coils[i], 0, sizeof(coils[i]));
 		coils[i].struct_size = sizeof(coils[i]);
 	}
-	while (!kiki_host_spike_coils(m_session, coils, 64, sizeof(*coils), &drained) && drained) {
+	while ((coilStatus = kiki_host_spike_coils(m_session, coils, 64, sizeof(*coils), &drained)) == KIKI_STATUS_OK && drained) {
 		std::lock_guard<std::mutex> lock(m_stateMutex);
 		for (size_t i = 0; i < drained; i++) {
 			const kiki_coil_event_t& event = coils[i];
@@ -1188,6 +1193,9 @@ void KikiRuntime::PumpOutputs()
 		if (drained < 64)
 			break;
 	}
+	// A busy queue can still contain loader pulses. Retry before lifting
+	// the startup hold, even if a separate status read would succeed.
+	return signalStatus != KIKI_HOST_BUSY && coilStatus != KIKI_HOST_BUSY;
 }
 
 void KikiRuntime::PumpOutputLevels()
@@ -1203,13 +1211,35 @@ void KikiRuntime::PumpOutputLevels()
 	m_outputLevelSeq = levels.sequence;
 }
 
+void KikiRuntime::ResetLaunchStartup()
+{
+	m_holdLaunch = m_config.systemId == "spike2" && m_config.profileId == "DUNGEONS_AND_DRAGONS_LE/1.11.0";
+}
+
+void KikiRuntime::ObserveLaunchStartup(int32_t status, const kiki_runtime_startup_status_t& snapshot)
+{
+	// The pump drains startup events before checking this milestone. Neither
+	// the banner timeout nor a busy/unknown snapshot authorizes a launch.
+	if (!m_holdLaunch) return;
+	// Hosts without an observer must retain normal switch and coil delivery.
+	if (status == KIKI_STATUS_NOT_IMPLEMENTED ||
+	    (status == KIKI_STATUS_OK && snapshot.status == KIKI_STARTUP_UNAVAILABLE)) {
+		m_holdLaunch = false;
+		return;
+	}
+	if (status != KIKI_STATUS_OK) return;
+	if (snapshot.status == KIKI_STARTUP_COMPLETE &&
+	    StartupBannerForSnapshot(StartupBanner::Unknown, status, snapshot) == StartupBanner::Hidden)
+		m_holdLaunch = false;
+}
+
 bool KikiRuntime::PumpStartupStatus()
 {
-	if (!m_config.showStartupMessages) return false;
+	if (!m_config.showStartupMessages && !m_holdLaunch) return false;
 	const auto now = uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
 		std::chrono::steady_clock::now().time_since_epoch()).count());
 	if (now < m_nextStartupPollMs) return false;
-	m_nextStartupPollMs = now + 100;
+	m_nextStartupPollMs = now + (m_holdLaunch ? 16 : 100);
 	kiki_runtime_startup_status_t snapshot{};
 	snapshot.struct_size = sizeof(snapshot);
 	const int32_t status = kiki_host_spike_startup_status(m_session, &snapshot, sizeof(snapshot));
@@ -1218,6 +1248,8 @@ bool KikiRuntime::PumpStartupStatus()
 		m_nextStartupPollMs = now;
 		return false;
 	}
+	ObserveLaunchStartup(status, snapshot);
+	if (!m_config.showStartupMessages) return false;
 	const StartupBanner next = m_startupWindow.filter(
 		StartupBannerForSnapshot(m_startupBanner, status, snapshot), snapshot, now);
 	const bool changed = next != m_startupBanner;
@@ -1225,9 +1257,8 @@ bool KikiRuntime::PumpStartupStatus()
 	return changed;
 }
 
-void KikiRuntime::PumpDisplay()
+void KikiRuntime::PumpDisplay(bool bannerChanged)
 {
-	const bool bannerChanged = PumpStartupStatus();
 	auto frame = HostRecord<kiki_host_frame>();
 	const int32_t status = kiki_host_read_frame(m_session, 0, m_frameSequence,
 		m_stagingFrame.data(), uint32_t(m_stagingFrame.size()), &frame);
@@ -1429,6 +1460,7 @@ void KikiRuntime::ResetOutputsForRestart()
 {
 	std::lock_guard<std::mutex> lock(m_stateMutex);
 	ResetCoilEvents();
+	ResetLaunchStartup();
 	bool pendingOff[MAX_COILS] = {};
 	for (const OutputChange& change : m_changedCoils)
 		if (change.number >= 0 && change.number < int(MAX_COILS) && change.value == 0)
@@ -1585,9 +1617,10 @@ void KikiRuntime::PumpMain()
 		}
 		m_hostState = KIKI_HOST_RUNNING;
 		const bool switchAdmissionBlocked = PumpSwitches();
-		PumpOutputs();
+		const bool outputsDrained = PumpOutputs();
 		PumpOutputLevels();
-		PumpDisplay();
+		const bool bannerChanged = (!m_holdLaunch || outputsDrained) && PumpStartupStatus();
+		PumpDisplay(bannerChanged);
 		/* Pumped on its own clock, not the main display's: the insert must be
 		 * discovered and keep updating even while the main panel is idle. */
 		PumpInsertDisplay();

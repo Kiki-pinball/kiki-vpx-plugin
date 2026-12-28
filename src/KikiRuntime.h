@@ -297,9 +297,9 @@ private:
 	bool PumpSwitches();
 	bool PumpSwitches(uint64_t currentTimeMs,
 		const std::function<int32_t(const SwitchCommand&)>& applySwitch);
-	void PumpOutputs();
+	bool PumpOutputs();
 	void PumpOutputLevels();
-	void PumpDisplay();
+	void PumpDisplay(bool bannerChanged);
 	bool PumpStartupStatus();
 	void PublishDmdFrame();
 	void PumpInsertDisplay();
@@ -347,6 +347,10 @@ private:
 	std::vector<uint8_t> m_stagingFrame;
 	unsigned int m_frameId = 0;
 	uint64_t m_frameSequence = 0;
+	// Only the D&D 1.11 loader uses the table's launch coils during boot.
+	bool m_holdLaunch = false;
+	void ResetLaunchStartup();
+	void ObserveLaunchStartup(int32_t status, const kiki_runtime_startup_status_t& snapshot);
 	StartupWindow m_startupWindow{};
 	StartupBanner m_startupBanner = StartupBanner::Hidden;
 	uint64_t m_nextStartupPollMs = 0;
