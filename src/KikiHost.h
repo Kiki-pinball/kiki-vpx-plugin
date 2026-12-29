@@ -4,9 +4,15 @@
 #include <cstring>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <filesystem>
 
 namespace Kiki {
+// Each host edition defines its supported systems. Use the same decision
+// for the active table's player menu and for dispatching a login.
+enum class PlayerSupport { Unavailable, LocalScores, Connected };
+PlayerSupport PlayerSupportFor(std::string_view system);
+
 template<class T> T HostRecord() {
     T t{};
     t.size = sizeof(t);

@@ -226,14 +226,22 @@ These choices apply when the runtime starts; changing the launch environment
 afterward does not change an already running session.
 
 In VPX 10.9, open **Plugin Settings → Kiki → Players & Login**.
-On a supported SPIKE 2 or SPIKE 3 table, turn on **Enable player login**
-and restart the table if needed. You can always play without signing in.
+Open **Login settings** and turn on **Enable player login** on a supported
+table. Restart the table if needed. You can always play without signing in.
+The game assigns each scan to a position. Player keys are shortcuts, so
+their numbers do not reserve positions in a game.
 
-- Choose **Create local player** for a private record on this computer.
+- Open **Player keys** and choose one of four shortcuts. Select an existing
+  player or choose **Create player**, then capture a key or enter a key
+  name and save. VPX can still act on the same key, so choose an unused one.
+- Open **Login settings** and choose **Create local player** for a private
+  record on this computer.
   The first player becomes the default. Under **Local players**, select
   another player to log in, edit their details, change the default or
   view their results. Logging in a friend leaves the default unchanged.
-- Choose **Connect to Kiki IC** and enable Kiki IC. Choose **Connect cabinet**,
+- Choose **Player highlights** for the last player reported by the loaded
+  game. The scores and achievements shown in VPX come from this PC.
+- On SPIKE 2, choose **Connect a profile** and enable Kiki IC. Choose **Connect cabinet**,
   then enter the four-character code under **Account → Connect cabinet** at
   ic.kiki-pinball.com within two minutes. **Connect with approval** adds a
   confirmation on the cabinet. Both hosts and editions share a cabinet

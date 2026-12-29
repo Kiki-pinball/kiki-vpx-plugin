@@ -108,6 +108,8 @@ unsigned int onAudioUpdateMsgId = 0;
 unsigned int onVpxGameStartMsgId = 0;
 unsigned int onVpxGameEndMsgId = 0;
 unsigned int onIcKeyMsgId = 0;
+unsigned int onIcFrameMsgId = 0, onIcPhysicsMsgId = 0;
+bool icPhysicsAdvanced = false;
 unsigned int onB2SStateChangeMsgId = 0;
 std::unique_ptr<CtrlItemProvider<ControllerDef>> controllerProvider;
 std::unique_ptr<CtrlItemProvider<StateSrcId>> stateProvider;
@@ -155,17 +157,17 @@ MSGPI_BOOL_VAL_SETTING(showStartupMessagesProp, "ShowStartupMessages", "Show sta
 MSGPI_STRING_VAL_SETTING(debugPathProp, "DebugPath", "Debug Path",
    "Folder where debug run logs are stored (defaults to <prefs>/kiki)", true, "", 1024);
 MSGPI_BOOL_VAL_SETTING(icLoginKeyProp, "IcPairedLoginKey", "Player Login on Add Credit 2",
-   "Use Add Credit 2 to log in the default local player or Kiki IC owner. Replaces its credit action.",
+   "Replace Add Credit 2 with login for the default local player or Kiki IC owner.",
    true, false);
 #ifdef KIKI_IC_MODE
 MSGPI_BOOL_VAL_SETTING(icInviteKeyProp, "IcInviteKey", "Hold Add Credit 2 to invite",
-   "Hold for one second and release to invite guests. Tap for Player Login. Replaces Add Credit 2.",
+   "Hold for one second and release to invite guests. Tap to log in.",
    true, false);
 std::chrono::steady_clock::time_point loginPressed {};
 #endif
 MSGPI_BOOL_VAL_SETTING(icOnlineProp, "IcOnline",
    "Enable player login",
-   "Enable the simulated card reader on supported games. Restart the table after changing this setting.",
+   "Restart the table after turning the card reader on or off.",
    true, false);
 MSGPI_BOOL_VAL_SETTING(fastFlippersProp, "FastFlippers", "Fast flippers",
    "Immediate player flippers on opted-in tables with a supported runtime rule; otherwise use normal game outputs", true, false);
@@ -756,13 +758,26 @@ void MSGPIAPI OnVpxGameStart(const unsigned int, void*, void*)
 	RegisterSettings();
 }
 
+void MSGPIAPI OnIcPhysics(const unsigned int, void*, void*)
+{
+	icPhysicsAdvanced = true;
+}
+
+void MSGPIAPI OnIcFrame(const unsigned int, void*, void*)
+{
+	// Frames continue while editing. Only dispatch in-game shortcuts when
+	// the playfield advanced, never when typing in the settings sheet.
+	settingsUI.PlayerFrame(icPhysicsAdvanced && gameAnnounced.load());
+	icPhysicsAdvanced = false;
+}
+
 void MSGPIAPI OnIcKey(const unsigned int, void*, void* data)
 {
 	auto* event = static_cast<VPXActionEvent*>(data);
 	if (!event || event->action != VPXACTION_AddCredit2 || !icLoginKeyProp_Val || !runtime.Running()) return;
 	event->enableVPXProcessing = 0;
 #ifdef KIKI_IC_MODE
-	if (icInviteKeyProp_Val) {
+	if (icInviteKeyProp_Val && !settingsUI.LocalPlayersOnly()) {
 		const auto now = std::chrono::steady_clock::now();
 		if (event->isPressed) {
 			if (loginPressed == decltype(loginPressed){}) loginPressed = now;
@@ -784,6 +799,7 @@ void MSGPIAPI OnIcKey(const unsigned int, void*, void* data)
 void MSGPIAPI OnVpxGameEnd(const unsigned int, void*, void*)
 {
 	StopGame();
+	icPhysicsAdvanced = false;
 	settingsUI.ResetTable();
 #ifdef KIKI_IC_MODE
 	loginPressed = {};
@@ -910,6 +926,12 @@ bool StartGame(std::string* error)
 		StopGame();
 		return false;
 	}
+	// Keep the resolved model that actually started, even if a script later
+	// edits the controller's requested profile before restarting the table.
+	const auto& active = profile->get();
+	const auto support = PlayerSupportFor(active.system_id);
+	settingsUI.SetPlayerTable(support != PlayerSupport::Unavailable && active.game_id ? active.game_id : "",
+	                          support == PlayerSupport::LocalScores);
 	AnnounceGame();
 	return true;
 }
@@ -930,6 +952,7 @@ void StopGame()
 		msgApi->FlushPendingCallbacks(endpointId);
 	DestroyAudioStream();
 	RetractGame();
+	settingsUI.SetPlayerTable({}, false);
 	TopperOnGameEnd();
 }
 
@@ -962,6 +985,9 @@ MSGPI_EXPORT void MSGPIAPI KikiPluginLoad(const uint32_t sessionId, const MsgPlu
 
 	TopperLoad(msgApi, vpxApi, endpointId);
 	settingsUI.Load(msgApi, endpointId);
+	VPXInfo info {};
+	if (vpxApi && vpxApi->GetVpxInfo) vpxApi->GetVpxInfo(&info);
+	settingsUI.SetPlayerKeys(PluginStrings::PathFromNative(info.prefPath), SettingsUI::HostKeyboard());
 	settingsUI.SetIcActions([] {
 #ifdef KIKI_IC_MODE
 		auto players = HostRecord<kiki_host_ic_pair_state>();
@@ -976,12 +1002,15 @@ MSGPI_EXPORT void MSGPIAPI KikiPluginLoad(const uint32_t sessionId, const MsgPlu
 			return std::string("Pair a cabinet first.");
 		return runtime.LogInActivePlayer(profile.uuid, true);
 	}, [] { return runtime.PlayerStateDirectory(); },
-	   [](const char* uuid) { return runtime.LogInActivePlayer(uuid); });
+	   [](const char* uuid) { return runtime.LogInActivePlayer(uuid); },
+	   [](const char* uuid) { return runtime.LogInActivePlayer(uuid, true); });
 	RegisterSettings();
 
 	onAudioUpdateMsgId = msgApi->GetMsgID(CTLPI_NAMESPACE, CTLPI_AUDIO_ON_UPDATE_MSG);
 	onVpxGameStartMsgId = msgApi->GetMsgID(VPXPI_NAMESPACE, VPXPI_EVT_ON_GAME_START);
 	onIcKeyMsgId = msgApi->GetMsgID(VPXPI_NAMESPACE, VPXPI_EVT_ON_ACTION_CHANGED);
+	onIcFrameMsgId = msgApi->GetMsgID(VPXPI_NAMESPACE, VPXPI_EVT_ON_PREPARE_FRAME);
+	onIcPhysicsMsgId = msgApi->GetMsgID(VPXPI_NAMESPACE, VPXPI_EVT_ON_UPDATE_PHYSICS);
 	onVpxGameEndMsgId = msgApi->GetMsgID(VPXPI_NAMESPACE, VPXPI_EVT_ON_GAME_END);
 	onB2SStateChangeMsgId = msgApi->GetMsgID("B2S", "OnStateChange:1");
 
@@ -996,6 +1025,8 @@ MSGPI_EXPORT void MSGPIAPI KikiPluginLoad(const uint32_t sessionId, const MsgPlu
 
 	msgApi->SubscribeMsg(endpointId, onVpxGameStartMsgId, OnVpxGameStart, nullptr);
 	msgApi->SubscribeMsg(endpointId, onIcKeyMsgId, OnIcKey, nullptr);
+	msgApi->SubscribeMsg(endpointId, onIcFrameMsgId, OnIcFrame, nullptr);
+	msgApi->SubscribeMsg(endpointId, onIcPhysicsMsgId, OnIcPhysics, nullptr);
 	msgApi->SubscribeMsg(endpointId, onVpxGameEndMsgId, OnVpxGameEnd, nullptr);
 
 	if (scriptApi)
@@ -1023,10 +1054,14 @@ MSGPI_EXPORT void MSGPIAPI KikiPluginUnload()
 	if (msgApi) {
 		msgApi->UnsubscribeMsg(onVpxGameStartMsgId, OnVpxGameStart, nullptr);
 		msgApi->UnsubscribeMsg(onIcKeyMsgId, OnIcKey, nullptr);
+		msgApi->UnsubscribeMsg(onIcFrameMsgId, OnIcFrame, nullptr);
+		msgApi->UnsubscribeMsg(onIcPhysicsMsgId, OnIcPhysics, nullptr);
 		msgApi->UnsubscribeMsg(onVpxGameEndMsgId, OnVpxGameEnd, nullptr);
 		msgApi->ReleaseMsgID(onAudioUpdateMsgId);
 		msgApi->ReleaseMsgID(onVpxGameStartMsgId);
 		msgApi->ReleaseMsgID(onIcKeyMsgId);
+		msgApi->ReleaseMsgID(onIcFrameMsgId);
+		msgApi->ReleaseMsgID(onIcPhysicsMsgId);
 		msgApi->ReleaseMsgID(onVpxGameEndMsgId);
 		msgApi->ReleaseMsgID(onB2SStateChangeMsgId);
 		msgApi->ReleaseMsgID(getVpxApiMsgId);

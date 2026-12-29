@@ -23,6 +23,7 @@ void SettingsUI::Load(const MsgPluginAPI* api, unsigned int endpoint)
 void SettingsUI::Unload()
 {
 	m_pair = nullptr;
+	if (m_reportWorker.joinable()) m_reportWorker.join();
 	if (m_pairWorker.joinable()) m_pairWorker.join();
 	if (m_msg)
 		m_msg->FlushPendingCallbacks(m_endpoint);
@@ -31,11 +32,23 @@ void SettingsUI::Unload()
 	m_ui = nullptr;
 	m_msg = nullptr;
 	m_stateDirectory = nullptr;
-	m_scan = nullptr;
+	m_scan = m_accountScan = nullptr;
+	SetPlayerTable({}, false);
+	m_sheetOpen = m_reloadReports = false;
+	m_keyboard = {};
+	m_keys = {};
+	CloseKeyEditor();
+	m_roster = {};
+	m_keyMessage.clear();
+	m_gameId.clear();
+	m_summary = {};
+	m_nextSummary = {};
+	m_code.clear();
+	m_pairPerson.clear();
+	m_seconds = 0;
+	m_approval = true;
+	m_ownerName.clear();
 	m_extended = m_online = m_editing = m_inviteScheduled = false;
-	m_reportTarget.clear();
-	m_reports.clear();
-	m_reportStart = 0;
 	m_locals = {};
 	m_guests = {};
 	m_default.clear();
@@ -48,7 +61,6 @@ void SettingsUI::Unload()
 	m_inviteCode.clear();
 	m_localMessage.clear();
 	m_guestMessage.clear();
-	m_lastResult.clear();
 	m_login = m_linked = nullptr;
 	m_loginHeld = false;
 	m_pairState = m_pairAction = m_queuedPairAction = 0;
@@ -63,15 +75,24 @@ void SettingsUI::Unload()
 	m_entries.clear();
 }
 
-void SettingsUI::SetIcActions(IcAction login, PairAction pair, IcAction linked, IcAction stateDirectory, ScanAction scan)
+void SettingsUI::SetIcActions(IcAction login, PairAction pair, IcAction linked, IcAction stateDirectory, ScanAction scan,
+                              ScanAction accountScan)
 {
 	m_login = login;
 	m_pair = pair;
 	m_linked = linked;
 	m_stateDirectory = stateDirectory;
 	m_scan = scan;
+	m_accountScan = accountScan;
 	ReadMode();
 	if (pair && linked) RequestPair(KIKI_IC_PROFILE);
+}
+
+void SettingsUI::SetPlayerTable(std::string game, bool localOnly)
+{
+	std::lock_guard lock(m_tableMutex);
+	m_activeGame = std::move(game);
+	m_localOnly.store(localOnly);
 }
 
 void MSGPIAPI SettingsUI::Login(void* context)
@@ -88,13 +109,14 @@ void SettingsUI::PairedLoginKey(bool pressed)
 	m_loginHeld = pressed;
 	if (!pressed) return;
 	ReadMode();
-	if (m_extended && !m_online && m_login) Login(this);
+	if ((LocalPlayersOnly() || (m_extended && !m_online)) && m_login) Login(this);
 	else if (m_linked) LinkedLogin(this);
 }
 
 void MSGPIAPI SettingsUI::LinkedLogin(void* context)
 {
 	auto& self = *static_cast<SettingsUI*>(context);
+	if (self.LocalPlayersOnly()) return;
 	try { self.m_loginStatus = self.m_linked(); }
 	catch (...) { self.m_loginStatus = "Could not load the paired player."; }
 	self.Refresh();
@@ -106,7 +128,7 @@ void MSGPIAPI SettingsUI::Pair(void* context)
 	if (self.m_pairState == KIKI_IC_PENDING) self.RequestPair(KIKI_IC_ACCEPT);
 	else if (self.m_pairState != KIKI_IC_CODE) {
 #ifdef KIKI_IC_CONNECT
-		self.RequestPair(KIKI_IC_CONNECT);
+		self.RequestPair(self.m_extended && self.m_approval ? KIKI_IC_BEGIN : KIKI_IC_CONNECT);
 #else
 		self.RequestPair(KIKI_IC_BEGIN);
 #endif
@@ -150,12 +172,13 @@ void MSGPIAPI SettingsUI::CheckPair(void* context)
 {
 	auto& self = *static_cast<SettingsUI*>(context);
 	self.m_checkScheduled = false;
+	if (self.LocalPlayersOnly()) { self.m_pairState = 0; return; }
 	if (self.m_pairState == KIKI_IC_CODE || self.m_pairState == KIKI_IC_PENDING) self.RequestPair(KIKI_IC_CHECK);
 }
 
 void SettingsUI::RequestPair(uint32_t action, std::string argument)
 {
-	if (!m_pair) return;
+	if (!m_pair || LocalPlayersOnly()) return;
 #ifdef KIKI_IC_MODE
 	if (action >= KIKI_IC_MODE && (m_pairState == KIKI_IC_CODE || m_pairState == KIKI_IC_PENDING)) return;
 #endif
@@ -172,13 +195,7 @@ void SettingsUI::RequestPair(uint32_t action, std::string argument)
 	m_pairAction = action;
 #ifdef KIKI_IC_MODE
 	if (action >= KIKI_IC_MODE) {
-		if (action == KIKI_IC_RESULTS) {
-			m_reportTarget = argument;
-			m_reports.clear();
-			m_reportStart = 0;
-			m_lastResult = "Reading results...";
-		}
-		else if (action != KIKI_IC_GUESTS) m_guestMessage = "Updating guest access...";
+		if (action != KIKI_IC_GUESTS) m_guestMessage = "Updating guest access...";
 	} else
 #endif
 	{
@@ -210,6 +227,10 @@ void MSGPIAPI SettingsUI::PairReady(void* context)
 	auto& self = *static_cast<SettingsUI*>(context);
 	if (!self.m_pairWorker.joinable()) return;
 	self.m_pairWorker.join();
+	if (self.LocalPlayersOnly()) {
+		self.m_queuedPairAction = self.m_pairState = 0;
+		return;
+	}
 #ifdef KIKI_IC_MODE
 	if (self.m_pairAction >= KIKI_IC_MODE) {
 		self.ToolReady();
@@ -228,18 +249,23 @@ void MSGPIAPI SettingsUI::PairReady(void* context)
 		self.m_failedChecks = 0;
 		self.m_pairState = self.m_pairResult.state;
 		self.m_ticket = self.m_pairResult.ticket;
+		self.m_code = self.m_pairState == KIKI_IC_CODE ? self.m_pairResult.code : "";
+		self.m_seconds = self.m_pairResult.seconds;
+		self.m_pairPerson.clear();
+		if (self.m_pairState == KIKI_IC_PENDING && *self.m_pairResult.username)
+			self.m_pairPerson = std::string(self.m_pairResult.name) + "  (@" + self.m_pairResult.username + ")";
 		self.m_pairStatus = self.m_pairState ? self.m_pairResult.message :
 			"Could not confirm pairing status. Check the website before retrying.";
 	}
 	if (self.m_pairState == KIKI_IC_LINKED) {
 		if (self.m_connectedId != self.m_pairResult.uuid) {
-			self.m_reportTarget.clear();
 			self.m_guests = {};
 			self.m_guestMessage.clear();
 			self.m_inviteCode.clear();
 		}
 		self.m_connectedId = self.m_pairResult.uuid;
 		self.m_connectedName = self.m_pairResult.username;
+		self.m_ownerName = self.m_pairResult.name;
 		self.m_ownerLabel = std::string("Log in as ") + self.m_pairResult.name;
 		if (*self.m_pairResult.initials) self.m_ownerLabel += " (" + std::string(self.m_pairResult.initials) + ")";
 		self.ReadMode();
@@ -258,10 +284,13 @@ void MSGPIAPI SettingsUI::PairReady(void* context)
 #endif
 	if (self.m_connectedId.empty()) {
 		self.m_ownerLabel.clear();
-		self.m_reportTarget.clear();
 		self.m_inviteCode.clear();
 		self.m_guestMessage.clear();
 		self.m_guests = {};
+	}
+	if (self.m_sheetOpen && (self.m_pairState == KIKI_IC_LINKED || self.m_pairAction == KIKI_IC_DISCONNECT)) {
+		self.BuildRoster();
+		self.ReadResults();
 	}
 	const bool active = self.m_pairState == KIKI_IC_CODE || self.m_pairState == KIKI_IC_PENDING;
 	if (self.m_pair && active && (decision == KIKI_IC_CANCEL ||
@@ -294,7 +323,11 @@ void SettingsUI::Register(const std::vector<MsgSettingDef*>& settings, MsgSettin
 	sheet.GetPageInfo = PageInfo;
 	sheet.GetItemCount = ItemCount;
 	sheet.GetItems = GetItems;
-	sheet.BeginEdit = RefreshPlayers;
+	sheet.BeginEdit = BeginEdit;
+	// Player edits and keys are saved by explicit actions. VPX still calls
+	// CommitEdit before saving any host properties on a mixed sheet.
+	sheet.CommitEdit = [](void*) { return 0; };
+	sheet.EndEdit = EndEdit;
 	sheet.isRoot = 1;
 	RefreshPlayers(this);
 	m_ui->RegisterSheet(m_endpoint, &sheet);
@@ -327,6 +360,13 @@ void SettingsUI::SetSecondScreenAvailable(bool value)
 
 void SettingsUI::ResetTable()
 {
+	SetPlayerTable({}, false);
+	m_gameId.clear();
+	m_summary = {};
+	m_sheetOpen = m_reloadReports = false;
+	m_keys.Disarm();
+	CloseKeyEditor();
+	m_keyMessage.clear();
 	m_loginHeld = false;
 	m_loginStatus.clear();
 	m_inviteCode.clear();
@@ -347,7 +387,7 @@ void SettingsUI::SetFastFlippersAvailable(bool value)
 
 SettingsUI::Section SettingsUI::SectionFor(std::string_view id)
 {
-	if (id == "IcOnline" || id == "IcPairedLoginKey" || id == "IcInviteKey") return Section::Players;
+	if (id == "IcOnline" || id == "IcPairedLoginKey" || id == "IcInviteKey") return Section::Login;
 	if (id == "PlayerUuid") return Section::Advanced;
 	if (id.starts_with("Projection")) return Section::Projection;
 	if (id.starts_with("SecondScreen")) return Section::SecondScreen;
@@ -391,7 +431,7 @@ bool SettingsUI::Visible(const Entry& entry) const
 	if (id.starts_with("SecondScreen") && id != "SecondScreenPreview") return Enabled("SecondScreenPreview");
 	if (id == "ControlPort" || id == "ControlBindAddress") return Enabled("Control");
 	if (id == "DebugPath") return Enabled("Debug");
-	if (id == "IcInviteKey") return Enabled("IcPairedLoginKey");
+	if (id == "IcInviteKey") return !LocalPlayersOnly() && Enabled("IcPairedLoginKey");
 	if (id == "PlayerUuid") return Enabled("IcOnline");
 	if (id == "TopperScreenRect" || id == "TopperScreenRotation")
 		return HasText("TopperImage") && !HasText("TopperVideo") && !HasText("TopperLayout");
@@ -400,9 +440,12 @@ bool SettingsUI::Visible(const Entry& entry) const
 
 const SettingsUI::Page SettingsUI::pages[] = {
 	{{"main", "Kiki", "Choose a section"}, "", Section::Main},
-	{{"players", "Players & Login", "A scan signs in one player. The game assigns their position."}, "Section.Players", Section::Main},
+	{{"players", "Players & Login", "Player keys and results for this table."}, "Section.Players", Section::Main},
+	{{"highlights", "Player highlights", "The most recent player reported by the game."}, "Section.Highlights", Section::Players},
+	{{"keys", "Player keys", "Press the assigned key during play. The game chooses your position."}, "Section.Keys", Section::Players},
+	{{"login", "Login settings", "Choose how players sign in on this table."}, "Section.Login", Section::Players},
 	{{"local", "Local players", "Private profiles and records on this computer"}, "Section.Local", Section::Players},
-	{{"account", "Kiki IC", "Manage your online profile at ic.kiki-pinball.com"}, "Section.Account", Section::Players},
+	{{"account", "Kiki IC profile", "Connect or manage a profile from ic.kiki-pinball.com."}, "Section.Account", Section::Players},
 	{{"guests", "Invite players", "Guests join at ic.kiki-pinball.com under Account"}, "Section.Guests", Section::Players},
 	{{"game", "Game settings", "Controls and startup"}, "Section.Game", Section::Main},
 	{{"displays", "Displays", "Display options depend on the loaded table"}, "Section.Displays", Section::Main},
@@ -425,7 +468,7 @@ std::vector<PagedUIItemDef> SettingsUI::Items(const char* page)
 	PlayerItems(section, items);
 	for (size_t i = 1; i < std::size(pages); ++i) {
 		const auto& child = pages[i];
-		if (child.parent != section) continue;
+		if (child.parent != section || section == Section::Players) continue;
 		const auto target = static_cast<Section>(i);
 		PagedUIItemDef item {};
 		item.id = child.id;
@@ -433,11 +476,7 @@ std::vector<PagedUIItemDef> SettingsUI::Items(const char* page)
 		item.subpage.pageId = child.info.id;
 		item.label = child.info.title;
 		item.tooltip = child.info.info;
-		if (target == Section::Local && m_extended && m_locals.players.empty())
-			item.label = "Create local player";
-		if (target == Section::Account && m_connectedId.empty()) item.label = "Connect to Kiki IC";
-		if (!SectionAvailable(target) || (target == Section::Guests &&
-		    (!m_extended || !m_online || m_connectedId.empty()))) item.flags = PAGEDUI_ITEMF_HIDDEN;
+		if (!SectionAvailable(target)) item.flags = PAGEDUI_ITEMF_HIDDEN;
 		items.push_back(item);
 	}
 	for (auto& entry : m_entries) {
@@ -447,6 +486,8 @@ std::vector<PagedUIItemDef> SettingsUI::Items(const char* page)
 		item.id = setting.propId;
 		item.label = setting.name;
 		item.tooltip = setting.description;
+		if (LocalPlayersOnly() && std::string_view(item.id) == "IcPairedLoginKey")
+			item.tooltip = "Replace Add Credit 2 with login for the default local player.";
 		item.context = &entry;
 		item.storage = PAGEDUI_STORAGE_HOST;
 		item.flags = Visible(entry) ? 0 : PAGEDUI_ITEMF_HIDDEN;
@@ -473,7 +514,12 @@ std::vector<PagedUIItemDef> SettingsUI::Items(const char* page)
 			break;
 		default: continue; // All current Kiki settings use the types above.
 		}
-		items.push_back(item);
+		if (section == Section::Login && std::string_view(item.id) == "IcOnline") {
+			const auto header = std::find_if(items.begin(), items.end(), [](const auto& row) {
+				return std::string_view(row.id) == "Login.Reader";
+			});
+			items.insert(header == items.end() ? header : header + 1, item);
+		} else items.push_back(item);
 	}
 	return items;
 }

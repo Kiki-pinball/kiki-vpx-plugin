@@ -48,6 +48,17 @@ std::vector<PagedUIItemDef> Items(const char* page = nullptr)
 	}
 	return items;
 }
+std::string Draft(const char* page, const char* field)
+{
+	const auto prefix = std::string(field) + ".";
+	for (const auto& item : Items(page)) {
+		const std::string id = item.id;
+		if (id.starts_with(prefix) && id.size() > prefix.size() &&
+		    id.find_first_not_of("0123456789", prefix.size()) == std::string::npos) return id;
+	}
+	Check(false, field);
+	return {};
+}
 bool On(const char* page, const char* key)
 {
 	for (const auto& item : Items(page)) if (!std::strcmp(item.id, key)) return true;
@@ -164,14 +175,14 @@ int main()
 	settings.Register(defs);
 	auto finish = [] {
 		auto callback = pending.get_future().get();
-		callback.first(callback.second);
 		pending = {};
+		callback.first(callback.second);
 	};
 	finish(); // Cached profile lookup.
 	Check(registrations == 1, "Sheet registered");
 	Check(On("main","Section.Players") && Find("Section.Players").type == PAGEDUI_ITEM_SUBPAGE &&
 	      !std::strcmp(Find("Section.Players").subpage.pageId, "players") &&
-	      On("players","Section.Account") && On("players","Section.Local") &&
+	      On("players","Section.Login") && On("login","Section.Account") && On("login","Section.Local") &&
 	      On("account","Ic.Pair") && On("advanced","Section.Files") && On("files","ImagesPath") &&
 	      !On("main","Ic.Pair") && !On("main","ImagesPath"), "Native subpage navigation");
 	Check(Visible("Ic.Pair") && Visible("Ic.Login") && !logins && !requests, "IC requires an explicit action");
@@ -274,10 +285,27 @@ int main()
 	pending = {};
 	settings.Load(&msg, 9);
 	static bool online = false, created = false, owner = false, removed = false, saved = false;
-	static int explicitScans = 0;
+	static int explicitScans = 0, accountScans = 0;
+	static bool localTable = false;
+	static bool hasFocus = true, typing = false;
+	static std::array<bool, 512> held {};
+	const Kiki::PlayerKeyboard keyboard {
+		[](int* count) -> const bool* { *count = static_cast<int>(held.size()); return held.data(); },
+		[](int code) { return code == 4 || code == 158 ? "A" : code == 5 ? "B" : ""; },
+		[](const char* text) { return !std::strcmp(text, "A") ? 4 : !std::strcmp(text, "B") ? 5 : 0; },
+		[]() -> void* { return hasFocus ? &held : nullptr; },
+		[](void*) { return typing; }
+	};
+	Check(keyboard.Code(keyboard.Name(158)) == 158 && !keyboard.Code("Scan -2") &&
+	      !keyboard.Code("Scan 5x") && !keyboard.Code("Scan 512"), "Ambiguous names preserve the physical key");
+	settings.SetPlayerKeys({}, keyboard);
+	settings.SetPlayerTable("DEMO", false);
 	settings.SetIcActions([] { ++logins; return std::string("Local scan"); },
 		[](uint32_t action, const char* args, kiki_host_ic_pair_state* result) -> int32_t {
 			result->state = KIKI_IC_CLOSED;
+			if (localTable) Check(action == KIKI_IC_MODE || action == KIKI_IC_PLAYERS ||
+				(action == KIKI_IC_RESULTS && args && !std::strcmp(args, "local")),
+				"A local table must not read account results or request online actions");
 			if (action == KIKI_IC_PROFILE) {
 				if (!owner) return KIKI_HOST_NOT_FOUND;
 				result->state = KIKI_IC_LINKED;
@@ -287,16 +315,31 @@ int main()
 				return 0;
 			}
 			if (action == KIKI_IC_RESULTS) {
-				const bool account = !std::strcmp(args, "synced");
+				const bool account = !std::strcmp(args, "paired");
 				Check(account || !std::strcmp(args, "local"), "Results scoped to requested player");
 				std::strcpy(result->uuid, account ? "online" : "local");
 				std::strcpy(result->message, "Game reports");
 				std::strcpy(result->avatar, account ?
-					"DEMO\tfinal\t19876543210\tsession\t3\t1\t1000\nDEMO\tscore\t19876543210\n"
-					"DEMO\taward\tBALL_1\nDEMO\taward\tBALL_2\nDEMO\taward\tBALL_3\nDEMO\taward\tBALL_4\n" :
-					"DEMO\tscore\t9876\n");
+					"DEMO\tfinal\t19876543210\tsession\t3\t1\t1000\n" :
+					"OTHER\tscore\t123456\nOTHER\taward\tWRONG_GAME\nDEMO\tscore\t9876\n"
+					"DEMO\tfinal\t4500\tsession\t1\t3\t1001\nDEMO\taward\tBALL_1\n"
+					"DEMO\taward\tBALL_2\nDEMO\taward\tBALL_3\nDEMO\taward\tBALL_4\n");
 				return 0;
 			}
+			if (action == KIKI_IC_BEGIN || action == KIKI_IC_CHECK) {
+				std::strcpy(result->ticket, "sample");
+				result->seconds = 23;
+				if (action == KIKI_IC_BEGIN) {
+					result->state = KIKI_IC_CODE;
+					std::strcpy(result->code, "K7PM");
+				} else {
+					result->state = KIKI_IC_PENDING;
+					std::strcpy(result->name, "Morgan");
+					std::strcpy(result->username, "morgan");
+				}
+				return 0;
+			}
+			if (action == KIKI_IC_CANCEL) return 0;
 			if (action == KIKI_IC_INVITE || action == KIKI_IC_SAVE_GUEST || action == KIKI_IC_REMOVE_GUEST) {
 				if (action != KIKI_IC_INVITE) Check(!std::strcmp(args, "guest-id"), "Guest action by id");
 				if (action == KIKI_IC_SAVE_GUEST) saved = true;
@@ -324,34 +367,155 @@ int main()
 			}
 			return KIKI_HOST_INVALID;
 		}, [] { ++pairedLogins; return std::string("Online scan"); }, [] { return std::string("state"); },
-		[](const char* id) { if (!std::strcmp(id,"local")) ++explicitScans; return std::string("Scan"); });
+		[](const char* id) { if (!std::strcmp(id,"local")) ++explicitScans; return std::string("Scan"); },
+		[](const char* id) { if (!std::strcmp(id, "online")) ++accountScans; return std::string("Account scan"); });
 	settings.Register(defs);
 	finish();
-	Check(!On("players","Ic.Login") && !On("players","Ic.LinkedLogin") &&
+	Check(!On("login","Ic.Login") && !On("login","Ic.LinkedLogin") &&
 	      !std::strcmp(Find("Section.Local").label,"Create local player") && On("players","Ic.Anonymous"),
 	      "No empty login action before setup");
-	Toggle("Local.Add");
-	SetText("Local.Name","Riley"); SetText("Local.Initials","RLY");
-	Toggle("Local.Save");
+	Check(!Visible("Ic.Ask") && Find("Ic.Ask").storage == PAGEDUI_STORAGE_PLUGIN,
+	      "An empty local sheet still opts into VPX edit callbacks");
+	sheet.BeginEdit(sheet.context);
+	Check(On("players", "Section.Keys") && On("keys", "Keys.Slot4") && !On("keys", "Keys.Slot5") &&
+	      !std::strcmp(Find("Keys.Create").tooltip, "This player is local only."), "Four shortcuts and local explanation");
+	Toggle("Keys.Slot1");
+	Check(On("keys", "Keys.Empty") && !On("keys", "Keys.Save"), "Unconfigured player slot");
+	Toggle("Keys.Create");
+	const auto firstName = Draft("keys", "Local.Name");
+	Check(!firstName.empty() && !std::strcmp(Find("Local.Away").label, "Play on other cabinets") &&
+	      std::strstr(Find("Local.CreateProfile").label, "ic.kiki-pinball.com") &&
+	      !std::strcmp(Find("Local.Benefits").label, "Share scores, compare achievements, or take your profile to another PC."),
+	      "Local creation includes Kiki IC direction");
+	Toggle("Local.Cancel");
+	Toggle("Keys.Create");
+	const auto nextName = Draft("keys", "Local.Name");
+	Check(nextName != firstName, "A new player does not inherit the previous Undo snapshot");
+	SetText(nextName.c_str(),"Riley"); SetText(Draft("keys","Local.Initials").c_str(),"RLY");
+	Toggle("Local.Save"); finish();
+	Check(!Draft("keys", "Keys.Player").empty() && On("keys", "Keys.Capture"), "Resume the chosen slot after creating a player");
+	Toggle("Keys.Cancel");
+	sheet.EndEdit(sheet.context, 0);
+	Toggle("Local.Add"); Toggle("Local.Cancel");
 	Check(created && !std::strcmp(Find("Ic.Login").label,"Log in as Riley (RLY)"),"First local player becomes the default");
 	settings.PairedLoginKey(true); settings.PairedLoginKey(false);
 	Check(logins == 2 && pairedLogins == 2,"Local shortcut reads runtime mode");
 	Toggle("Ic.UseOnline");
 	settings.PairedLoginKey(true); settings.PairedLoginKey(false);
-	Check(logins == 2 && pairedLogins == 3 && !On("players","Ic.Login"),"Kiki IC shortcut never falls back to local");
+	Check(logins == 2 && pairedLogins == 3 && On("login","Ic.Login"),"Kiki IC shortcut never falls back to local");
 	Toggle("Local.Login");
 	Check(explicitScans == 1 && online,"Local players can join without disabling online players");
 	owner = true;
 	sheet.BeginEdit(sheet.context);
 	Check(!std::strcmp(Find("Ic.LinkedLogin").label,"Log in as Alex (AX)"),"Refresh the paired owner on entry");
-	Toggle("Ic.Records"); finish();
-	Check(On("account","Results.Next") && !On("local","Results.1") &&
-	      std::strstr(Find("Results.1").label,"P3 / Final 19,876,543,210"),"Full game score and reported slot");
-	Toggle("Results.Next");
-	Check(!On("account","Results.Next") && On("account","Results.Prev") &&
-	      std::strstr(Find("Results.1").label, "BALL 4"),"Show remaining awards");
-	Toggle("Local.Recent"); finish();
-	Check(!On("account","Results.1") && std::strstr(Find("Results.1").label, "Best 9,876"),"Separate local records");
+	finish();
+	Check(On("players", "Section.Highlights") && On("players", "Results.Best.2") &&
+	      !std::strcmp(Find("Results.Best.1").label, "1.  Alex (Kiki IC)    19,876,543,210 *") &&
+	      !std::strcmp(Find("Results.Best.2").label, "2.  Riley (Local)    9,876") &&
+	      On("players", "Results.Finish") && !On("account", "Results.1"),
+	      "Rank this model's local bests alongside offline account finishes");
+	Check(On("highlights", "Results.Best") && std::strstr(Find("Results.Best").label, "Rank 2") &&
+	      std::strstr(Find("Results.Last").label, "Riley") && std::strstr(Find("Results.Count").label, "4 achievements") &&
+	      !std::strcmp(Find("Results.Award.1").label, "Ball 4") && !On("highlights", "Results.Award.4"),
+	      "Latest player by report time, with up to three newest awards");
+	Toggle("Keys.Slot1");
+	const auto firstPicker = Draft("keys", "Keys.Player");
+	const auto firstKey = Draft("keys", "Keys.Name");
+	auto picker = Find(firstPicker.c_str());
+	Check(picker.enumProp.nValues == 2 && std::strstr(picker.enumProp.values[0], "Kiki IC"), "Mixed roster");
+	picker.enumProp.Set(picker.context, 1);
+	held[40] = true;
+	Toggle("Keys.Capture");
+	settings.PlayerFrame(false);
+	Check(On("keys", "Keys.Wait"), "Ignore the key that started capture");
+	held[40] = false;
+	settings.PlayerFrame(false);
+	held[4] = true;
+	settings.PlayerFrame(false);
+	Check(!On("keys", "Keys.Wait") && std::strstr(Find("Keys.Status").label, "Captured A"), "Capture while paused");
+	Check(firstKey == Draft("keys","Keys.Name") && firstPicker == Draft("keys","Keys.Player"),
+	      "Refreshing after capture preserves the current Undo values");
+	Toggle("Keys.Save");
+	Check(std::strstr(Find("Keys.Slot1").label, "Riley") && std::strstr(Find("Keys.Slot1").label, "A"),
+	      "Assignment applies to the chosen player");
+	Toggle("Keys.Slot2");
+	const auto secondKey = Draft("keys","Keys.Name");
+	Check(firstPicker != Draft("keys","Keys.Player") && firstKey != secondKey, "Independent snapshots per player key");
+	SetText(secondKey.c_str(),"A");
+	Toggle("Keys.Save");
+	Check(std::strstr(Find("Keys.Status").label, "another slot"), "Reject duplicate shortcuts");
+	SetText(secondKey.c_str(),"B");
+	Toggle("Keys.Save");
+	Check(std::strstr(Find("Keys.Slot2").label, "Alex"), "Typed keyboard alternative");
+	settings.PlayerFrame(true);
+	sheet.EndEdit(sheet.context, 0);
+	settings.PlayerFrame(true);
+	Check(explicitScans == 1, "Do not scan in a menu or on a held key after closing");
+	held[4] = false; settings.PlayerFrame(true);
+	held[4] = true; settings.PlayerFrame(true); settings.PlayerFrame(true);
+	Check(explicitScans == 2, "One local scan per press");
+	held[4] = false; settings.PlayerFrame(true);
+	hasFocus = false; held[5] = true; settings.PlayerFrame(true);
+	hasFocus = true; settings.PlayerFrame(true);
+	held[5] = false; settings.PlayerFrame(true);
+	typing = true; held[5] = true; settings.PlayerFrame(true);
+	typing = false; settings.PlayerFrame(true);
+	Check(!accountScans, "Typing and focus changes cannot trigger a login");
+	held[5] = false; settings.PlayerFrame(true);
+	held[5] = true; settings.PlayerFrame(true); settings.PlayerFrame(true);
+	Check(accountScans == 1, "One scan for the assigned IC identity");
+	held[5] = false; settings.PlayerFrame(true);
+	owner = false; held[5] = true; settings.PlayerFrame(true);
+	owner = true; held[5] = false; settings.PlayerFrame(true);
+	online = false; held[5] = true; settings.PlayerFrame(true);
+	online = true; held[5] = false; settings.PlayerFrame(true);
+	created = false; held[4] = true; settings.PlayerFrame(true);
+	created = true; held[4] = false; settings.PlayerFrame(true);
+	Check(accountScans == 1 && explicitScans == 2, "Missing and offline targets never fall back to another player");
+
+	// A local table can start with a saved online preference and account key.
+	// Neither should trigger a network action or become a different binding.
+	localTable = true;
+	settings.SetPlayerTable("DEMO", true);
+	settings.PairedLoginKey(true); settings.PairedLoginKey(false);
+	Check(logins == 3 && pairedLogins == 3 && online, "Use the local default without changing the cabinet preference");
+	held[5] = true; settings.PlayerFrame(true);
+	held[5] = false; settings.PlayerFrame(true);
+	held[4] = true; settings.PlayerFrame(true);
+	held[4] = false; settings.PlayerFrame(true);
+	Check(accountScans == 1 && explicitScans == 3, "Account key stays unavailable while a local key still works");
+	settings.InvitePlayers();
+	sheet.BeginEdit(sheet.context); finish();
+	Check(On("players", "Players.LocalOnly") && On("login", "Ic.Login") &&
+	      !On("login", "Ic.LinkedLogin") && !On("login", "Section.Account") && !On("login", "Section.Guests") &&
+	      !On("account", "Ic.Pair") && !On("account", "Ic.UseOnline") && !On("local", "Local.Mode") &&
+	      !On("keys", "Keys.Connect") && std::strstr(Find("Keys.Slot2").label,"Unavailable"),
+	      "Local tables offer no pairing, guest or website login actions");
+	Check(!On("players", "Results.Best.2") && std::strstr(Find("Results.Best.1").label,"Riley") &&
+	      !On("highlights","Results.Achievements") && !On("highlights","Results.Count") &&
+	      !On("highlights","Results.Award.1") && !On("highlights","Results.Website") &&
+	      std::strstr(Find("Section.Highlights").tooltip,"9,876"),
+	      "Local scores only, even when an earlier record contains awards");
+	sheet.EndEdit(sheet.context, 0);
+	settings.ResetTable();
+	localTable = false;
+	settings.SetPlayerTable("DEMO", false);
+	sheet.BeginEdit(sheet.context); finish();
+	Check(online && On("login","Ic.LinkedLogin") && On("players","Results.Best.2") &&
+	      std::strstr(Find("Keys.Slot2").label,"Alex"),"Switching tables preserves paired players and their saved keys");
+	Toggle("Keys.Slot1"); Toggle("Keys.Clear");
+	Check(std::strstr(Find("Keys.Slot1").label, "Choose player"), "Clear only the shortcut");
+	Toggle("Ic.Pair"); finish();
+	Check(Find("Ic.Code").type == PAGEDUI_ITEM_MARKDOWN && !std::strcmp(Find("Ic.Code").label, "# K    7    P    M") &&
+	      std::strstr(Find("Ic.Time").label, "Expiring soon") && On("account", "Ic.Attempts") && !Visible("Ic.Ask"),
+	      "Prominent code, live expiry and no invented attempts");
+	poll(pollContext); finish();
+	Check(!On("account", "Ic.Code") && std::strstr(Find("Ic.Step").label, "Code used") &&
+	      std::strstr(Find("Ic.Request").label, "@morgan") &&
+	      !std::strcmp(Find("Ic.Pair").label, "Accept") && !std::strcmp(Find("Ic.Cancel").label, "Decline"),
+	      "Verify identity before deciding");
+	Toggle("Ic.Cancel"); finish();
+	sheet.EndEdit(sheet.context, 0);
 	Toggle("Guests.Invite"); finish();
 	Check(On("guests","Guests.Save") && std::strstr(Find("Guests.Code").label,"7AGK"),"Invite visitors");
 	Toggle("Guests.Save"); finish();

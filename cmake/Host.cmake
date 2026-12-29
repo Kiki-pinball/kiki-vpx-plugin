@@ -84,7 +84,7 @@ add_custom_target(kiki_plugin_version
   COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${vpx}" "-DOUTPUT=${stamp}" -P "${vpx}/cmake/PluginVersion.cmake"
   BYPRODUCTS "${stamp}" VERBATIM)
 add_dependencies(kiki_vpx kiki_plugin_version)
-add_library(KikiPlugin MODULE "${vpx}/src/KikiPlugin.cpp" "${vpx}/src/KikiSettingsUI.cpp" "${vpx}/src/KikiPlayersUI.cpp"
+add_library(KikiPlugin MODULE "${vpx}/src/KikiPlugin.cpp" "${vpx}/src/KikiSettingsUI.cpp" "${vpx}/src/KikiPlayersUI.cpp" "${vpx}/src/KikiPlayerKeysUI.cpp"
   "${vpx}/src/KikiTopper.cpp" "${vpx}/src/KikiTopperLayout.cpp" "${vpx}/src/KikiTopperScene.cpp"
   "${vpx}/src/KikiTopperVideo.cpp" "${vpx}/src/KikiMp4.cpp" "${vpx}/src/KikiFfmpegH264.cpp")
 target_link_libraries(KikiPlugin PRIVATE kiki_vpx kiki_ffmpeg_decoder)

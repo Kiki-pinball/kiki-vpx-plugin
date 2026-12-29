@@ -2,6 +2,10 @@
 #include "KikiRuntime.h"
 
 namespace Kiki {
+PlayerSupport PlayerSupportFor(std::string_view system) {
+    return system == "spike2" ? PlayerSupport::Connected : PlayerSupport::Unavailable;
+}
+
 bool SelectPreparedGame(const kiki_host_profile&, const std::filesystem::path&, const char*, const char*,
                         KikiRuntimeConfig&, std::string* error) {
     if (error) *error = "Unsupported installation format";

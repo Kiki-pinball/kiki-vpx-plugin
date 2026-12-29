@@ -3,9 +3,14 @@
 
 #include "plugins/PagedUIPlugin.h"
 #include <kiki_host_catalog.h>
+#include "KikiPlayerKeys.h"
+#include "KikiPlayerResults.h"
 
 #include <array>
 #include <atomic>
+#include <chrono>
+#include <deque>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <string_view>
@@ -22,7 +27,13 @@ public:
 	using PairAction = decltype(&kiki_host_ic_pair);
 	using ScanAction = std::string (*)(const char*);
 	void SetIcActions(IcAction login, PairAction pair, IcAction linked = nullptr,
-	                  IcAction stateDirectory = nullptr, ScanAction scan = nullptr);
+	                  IcAction stateDirectory = nullptr, ScanAction scan = nullptr,
+	                  ScanAction accountScan = nullptr);
+	void SetPlayerTable(std::string game, bool localOnly);
+	bool LocalPlayersOnly() const { return m_localOnly.load(); }
+	void SetPlayerKeys(const std::filesystem::path& preferences, PlayerKeyboard keyboard);
+	void PlayerFrame(bool playing);
+	static PlayerKeyboard HostKeyboard();
 	void InvitePlayers();
 	void Unload();
 	void PairedLoginKey(bool pressed);
@@ -33,7 +44,7 @@ public:
 	void ResetTable();
 
 private:
-	enum class Section { Main, Players, Local, Account, Guests, Game, Displays, Projection,
+	enum class Section { Main, Players, Highlights, Keys, Login, Local, Account, Guests, Game, Displays, Projection,
 	                     SecondScreen, Topper, Diagnostics, Advanced, Files, Count };
 	struct Page { PagedUIPageInfo info; const char* id; Section parent; };
 	static const Page pages[];
@@ -47,7 +58,10 @@ private:
 	std::atomic<bool> m_fastFlippersAvailable { false };
 	IcAction m_login = nullptr, m_linked = nullptr;
 	PairAction m_pair = nullptr;
-	std::string m_loginStatus, m_pairStatus, m_ticket, m_connectedId, m_connectedName;
+	std::string m_loginStatus, m_pairStatus, m_ticket, m_connectedId, m_connectedName, m_ownerName;
+	std::string m_code, m_pairPerson;
+	uint32_t m_seconds = 0;
+	bool m_approval = true;
 	bool m_confirmRemove = false;
 	uint32_t m_pairState = 0, m_pairAction = 0, m_queuedPairAction = 0;
 	unsigned int m_failedChecks = 0;
@@ -56,8 +70,8 @@ private:
 	kiki_host_ic_pair_state m_pairResult{};
 	void RequestPair(uint32_t, std::string argument = {});
 	IcAction m_stateDirectory = nullptr;
-	ScanAction m_scan = nullptr;
-	struct Player { std::string uuid, name, initials, label; };
+	ScanAction m_scan = nullptr, m_accountScan = nullptr;
+	struct Player { std::string uuid, name, initials, label; bool account = false; };
 	struct Picker {
 		std::vector<Player> players;
 		std::vector<const char*> labels;
@@ -67,12 +81,56 @@ private:
 	};
 	Picker m_locals, m_guests;
 	std::string m_default, m_ownerLabel, m_localLabel, m_name, m_initials, m_editId;
-	std::string m_localMessage, m_guestMessage, m_inviteCode, m_choice, m_lastResult;
+	std::string m_localMessage, m_guestMessage, m_inviteCode, m_choice;
 	bool m_extended = false, m_online = false, m_editing = false;
 	bool m_inviteScheduled = false;
-	std::string m_reportTarget;
-	std::vector<std::string> m_reports;
-	size_t m_reportStart = 0;
+	// The table is set by the controller. UI edits read an independent
+	// snapshot, and keyboard actions also work before the sheet opens.
+	std::mutex m_tableMutex;
+	std::string m_activeGame, m_gameId;
+	std::atomic<bool> m_localOnly{false};
+	bool OnlinePlayers() const { return m_online && !LocalPlayersOnly(); }
+	PlayerResults::Summary m_summary;
+	std::thread m_reportWorker;
+	PlayerResults::Summary m_nextSummary;
+	bool m_reloadReports = false, m_sheetOpen = false;
+	void ReadResults();
+	static void MSGPIAPI ReportsReady(void*);
+	static void MSGPIAPI BeginEdit(void*);
+	static void MSGPIAPI EndEdit(void*, int);
+	// VPX copies item text after GetItems returns. Own generated labels for
+	// each page until that page is enumerated again.
+	std::array<std::deque<std::string>, static_cast<size_t>(Section::Count)> m_pageText;
+	struct Rows {
+		SettingsUI& ui;
+		std::vector<PagedUIItemDef>& items;
+		std::deque<std::string>& labels;
+		const char* Hold(std::string text);
+		const char* DraftId(const char* field);
+		void Text(const char* id, std::string text, PagedUIItemType type = PAGEDUI_ITEM_INFO);
+		void Header(const char* id, std::string text);
+		void Action(const char* id, std::string label, std::string tip, void (MSGPIAPI* run)(void*));
+		void Link(Section section, std::string label = {}, std::string tip = {}, const char* id = nullptr);
+	};
+	void ResultItems(Section, Rows&);
+	void LoginItems(Rows&);
+	void AccountItems(Rows&);
+	void EditorItems(Rows&);
+	void KeyItems(Rows&);
+	PlayerKeys m_keys;
+	PlayerKeyboard m_keyboard;
+	Picker m_roster;
+	int m_keySlot = -1;
+	unsigned int m_playerDraft = 0;
+	bool m_creatingForKeys = false, m_capturing = false, m_released = false;
+	std::chrono::steady_clock::time_point m_captureUntil {};
+	std::string m_keyText, m_keyMessage;
+	void ChooseSlot(int index);
+	void BuildRoster();
+	void CloseKeyEditor();
+	void CreatePlayer(bool forKeys);
+	void SaveKey(bool clear);
+	void LoginKey(const PlayerKey& key);
 	void ReadMode();
 	void SetMode(bool);
 	void LocalCommand(uint32_t, const std::string& argument = {});

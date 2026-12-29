@@ -380,8 +380,11 @@ std::string KikiRuntime::PlayerStateDirectory() const
 std::string KikiRuntime::LogInActivePlayer(const char* uuid, bool online)
 {
 	std::lock_guard<std::mutex> lifecycle(m_lifecycleMutex);
-	if (!m_session || (m_config.systemId != "spike2" && m_config.systemId != "spike3"))
-		return "Start a supported SPIKE 2 or SPIKE 3 table to log in.";
+	const auto support = PlayerSupportFor(m_config.systemId);
+	if (!m_session || support == PlayerSupport::Unavailable)
+		return "Start a supported table to log in.";
+	if (online && support != PlayerSupport::Connected)
+		return "This table supports local players only.";
 	if (!m_config.icOnline) return "Enable player login and restart the table.";
 	if (online && !m_config.recordScores) return "Testing only. Start a table in Play mode to use Kiki IC.";
 	const auto payload = uuid ? std::string(uuid) : LocalPlayer::LoginPayload(PathFromUtf8(m_config.statePath.c_str()), m_config.playerUuid);
