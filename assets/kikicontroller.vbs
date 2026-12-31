@@ -544,7 +544,9 @@ Sub KikiDispatchSystemSignals
 	events = Controller.SystemSignals
 	If IsEmpty(events) Then Exit Sub
 	For row = 0 To UBound(events, 1)
-		key = KikiSystemSignalKey(events(row, 0), events(row, 1), events(row, 2))
+		' Native rows already contain validated unsigned addresses as doubles.
+		' Keep the registration key without building and checking a Variant array per event.
+		key = CStr(events(row, 0)) & ":" & CStr(events(row, 1)) & ":" & CStr(events(row, 2))
 		If KikiSystemSignalRefs.Exists(key) Then
 			Set callback = KikiSystemSignalRefs(key)
 			' Preserve delivery order, repeated commands, units and event times.

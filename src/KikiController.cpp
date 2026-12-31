@@ -12,6 +12,7 @@
 
 #include <kiki/kiki_runtime.h>
 
+#include <array>
 #include <cstring>
 #include <format>
 #include <string>
@@ -163,14 +164,17 @@ public:
 		return rows;
 	}
 	std::vector<std::vector<int>> GetChangedGIStrings() { return ChangesToArray(Runtime().DrainChangedGI()); }
-	std::vector<std::vector<double>> GetSystemSignals()
+	const std::vector<std::array<double, 9>>& GetSystemSignals()
 	{
 		// Swap storage with the producer. Script conversion runs after
 		// releasing the cabinet state lock, with a separate buffer per caller.
 		thread_local std::vector<kiki_host_signal> signals;
 		if (!signals.capacity()) signals.reserve(512);
 		Runtime().DrainSystemSignals(signals);
-		std::vector<std::vector<double>> rows;
+		// PSC_VAR_SET_array2 copies synchronously. Reuse one contiguous
+		// allocation across polls, including the nine fields of every row.
+		thread_local std::vector<std::array<double, 9>> rows;
+		rows.clear();
 		rows.reserve(signals.size());
 		for (const auto& signal : signals)
 			rows.push_back({ double(signal.kind), double(signal.controller), double(signal.number), double(signal.flags),

@@ -14,6 +14,7 @@
 #include "game_library/GameInstallation.h"
 #include "KikiPracticeState.h"
 #include "KikiAudioContinuity.h"
+#include "KikiAudioQueue.h"
 #include "KikiDiagnostics.h"
 #include "KikiDisplayRegions.h"
 #include "KikiScoreView.h"
@@ -69,14 +70,6 @@ struct FeedbackChanges {
 	std::vector<OutputChange> lamps;
 	std::vector<OutputChange> gi;
 	std::vector<OutputChange> coils;
-};
-
-struct AudioChunk {
-	std::vector<uint8_t> samples;
-	unsigned int sampleRate;
-	unsigned int channels;
-	uint64_t generation;
-	bool floatSamples = false;
 };
 
 struct KikiRuntimeConfig {
@@ -263,7 +256,8 @@ private:
 	bool m_nativeV1 = false; // Written at startup and stop while holding the state lock.
 	std::mutex m_nativeDeviceMutex;
 	std::atomic<bool> m_nativeFailed { false };
-	bool PumpNativeMedia();
+	bool PumpNativeVideo();
+	bool PumpNativeAudio(struct NativeAudioState& state);
 	// Caller holds m_stateMutex. Preserve known off levels across Stop/Run.
 	void ResetNativeSignals();
 	void CompactSystemSignals();
@@ -288,8 +282,6 @@ private:
 	std::array<kiki_host_frame, 2> m_nativeDisplays{};
 	std::array<uint64_t, 2> m_nativeSequences{};
 	std::array<std::vector<uint8_t>, 2> m_nativePixels;
-	uint64_t m_nativeAudioNext = 0;
-	bool m_nativeAudioStarted = false;
 	bool RestartGuest();
 	bool RestartGuest(const std::function<int32_t()>& reloadGuest);
 	std::vector<SwitchCommand> AbsorbPreRestartSwitches();

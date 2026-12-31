@@ -411,13 +411,13 @@ bool BuildRuntimeConfig(KikiRuntimeConfig& config, std::optional<ResolvedProfile
 	return true;
 }
 
+AudioQueue realtimeAudio;
+
 void MSGPIAPI OnAudioBroadcast(void* userData)
 {
-	AudioChunk* payload = static_cast<AudioChunk*>(userData);
-	if (!gameAnnounced || payload->generation != runtime.AudioGeneration()) {
-		delete payload;
+	auto payload = userData ? std::unique_ptr<AudioChunk>(static_cast<AudioChunk*>(userData)) : realtimeAudio.Take();
+	if (!payload || !gameAnnounced || payload->generation != runtime.AudioGeneration())
 		return;
-	}
 	if (msgApi && !payload->samples.empty() && payload->sampleRate) {
 		AudioUpdateMsg msg = {};
 		msg.sourceId = { { endpointId, AUDIO_RES_ID } };
@@ -431,7 +431,6 @@ void MSGPIAPI OnAudioBroadcast(void* userData)
 		msg.buffer = payload->samples.data();
 		msgApi->BroadcastMsg(endpointId, onAudioUpdateMsgId, &msg);
 	}
-	delete payload;
 }
 
 struct B2SPluginEvent {
@@ -495,10 +494,12 @@ KikiRuntimeHost RuntimeHost()
 {
 	KikiRuntimeHost host;
 	host.onAudio = [](AudioChunk* chunk) {
-		if (msgApi)
-			msgApi->RunOnMainThread(endpointId, 0, OnAudioBroadcast, chunk);
-		else
+		if (!msgApi)
 			delete chunk;
+		else if (!chunk->realtime)
+			msgApi->RunOnMainThread(endpointId, 0, OnAudioBroadcast, chunk);
+		else if (realtimeAudio.Push(std::unique_ptr<AudioChunk>(chunk)))
+			msgApi->RunOnMainThread(endpointId, 0, OnAudioBroadcast, nullptr);
 	};
 	host.onInsertDisplay = [] {
 		if (msgApi)
@@ -948,6 +949,7 @@ void StopGame()
 {
 	feedbackActive = false;
 	runtime.Stop();
+	realtimeAudio.Take();
 	if (msgApi)
 		msgApi->FlushPendingCallbacks(endpointId);
 	DestroyAudioStream();
