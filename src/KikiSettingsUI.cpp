@@ -1,7 +1,9 @@
 // license:GPLv3+
 #include "KikiSettingsUI.h"
+#include "KikiVpxPairing.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
 namespace Kiki {
@@ -211,11 +213,17 @@ void SettingsUI::RequestPair(uint32_t action, std::string argument)
 #endif
 	}
 	try {
-		m_pairWorker = std::thread([this, action, pair=m_pair, ticket=argument] {
+		m_pairWorker = std::thread([this, action, pair=m_pair, ticket=argument, ini=m_keys.Ini()] {
 			m_pairResult = {};
 			m_pairResult.size = sizeof(m_pairResult);
 			m_pairResult.abi = KIKI_HOST_ABI;
-			if (pair(action, ticket.c_str(), &m_pairResult)) m_pairResult.state = 0;
+			const auto status = pair(action, ticket.c_str(), &m_pairResult);
+			if (status) m_pairResult.state = 0;
+#ifdef _WIN32
+			if (CompletedVpxPairing(action, status, m_pairResult.state) && !RecordVpxPairing(ini))
+				std::snprintf(m_pairResult.message, sizeof(m_pairResult.message),
+					"Cabinet connected. Could not notify Gadget. Enable Insider Connected in Gadget settings.");
+#endif
 			m_msg->RunOnMainThread(m_endpoint, 0, PairReady, this);
 		});
 	} catch (...) { m_pairStatus = "Pairing unavailable. Try again."; }

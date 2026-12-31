@@ -22,6 +22,7 @@ void TestKeys()
 		~Cleanup() {
 			std::error_code error;
 			fs::remove(path / "kiki" / "player-keys.txt", error);
+			fs::remove(path / "kiki" / "player-keys.ini", error);
 			fs::remove(path / "kiki", error);
 			fs::remove(path, error);
 		}
@@ -52,6 +53,29 @@ void TestKeys()
 	Check(loaded.Save(0, {}).empty(), "Clear binding");
 	keys.Load(directory);
 	Check(!keys.Saved()[0].code && keys.Saved()[3].code == 7, "Clearing preserves the other slots");
+#ifdef _WIN32
+	Check(loaded.Save(0, {"owner",true,11,1,33}).empty(), "Save a chord and controller together");
+	keys.Reload();
+	Check(keys.Saved()[0].button == 33 && keys.Saved()[0].modifiers == 1, "Other host sees a new shortcut");
+	pressed = {};
+	keys.Pressed(pressed);
+	pressed[11] = true;
+	Check(keys.Pressed(pressed) == -1, "Modifier required");
+	pressed[11] = false;
+	keys.Pressed(pressed);
+	pressed[224] = pressed[11] = true;
+	Check(keys.Pressed(pressed) == 0, "Ctrl chord");
+	pressed[224] = false;
+	Check(keys.Pressed(pressed) == -1, "Releasing Ctrl cannot trigger a second login");
+	pressed = {};
+	keys.Pressed(pressed);
+	std::array<uint32_t, 16> buttons{};
+	buttons[1] = 1;
+	Check(keys.Pressed(pressed, buttons) == 0 && keys.Pressed(pressed, buttons) == -1, "One scan per controller press");
+	Check(loaded.Save(0, {"changed",true,8}).empty() && !keys.Save(0, {}).empty() &&
+	      keys.Saved()[0].uuid == "changed", "Stale editors cannot clear another host's change");
+	fs::remove(keys.Ini());
+#endif
 	const auto file = directory / "kiki" / "player-keys.txt";
 	std::ofstream(file, std::ios::binary) << "KikiPlayerKeys1\n1 6 local sam\n2 6 ic alex\n";
 	keys.Load(directory);

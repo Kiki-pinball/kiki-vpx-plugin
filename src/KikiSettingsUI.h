@@ -123,6 +123,12 @@ private:
 	int m_keySlot = -1;
 	unsigned int m_playerDraft = 0;
 	bool m_creatingForKeys = false, m_capturing = false, m_released = false;
+	std::string m_quickOwner;
+	unsigned m_captureButton = 0, m_keyModifiers = 0;
+	bool m_keysFocused = false;
+	void QuickKeyItems(Rows&);
+	void StartCapture();
+	std::string ShortcutLabel(const PlayerKey&) const;
 	std::chrono::steady_clock::time_point m_captureUntil {};
 	std::string m_keyText, m_keyMessage;
 	void ChooseSlot(int index);

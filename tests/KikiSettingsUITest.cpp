@@ -1,5 +1,6 @@
 // license:GPLv3+
 #include "KikiSettingsUI.h"
+#include "KikiVpxPairing.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -120,6 +121,18 @@ void MSGPIAPI Flush(unsigned int) {}
 
 int main()
 {
+	using Kiki::CompletedVpxPairing;
+	Check(CompletedVpxPairing(KIKI_IC_CHECK, 0, KIKI_IC_LINKED) &&
+	      CompletedVpxPairing(KIKI_IC_ACCEPT, 0, KIKI_IC_LINKED), "Direct and approved pairings notify Gadget");
+#ifdef KIKI_IC_CONNECT
+	Check(CompletedVpxPairing(KIKI_IC_CONNECT, 0, KIKI_IC_LINKED), "Immediate pairing notifies Gadget");
+#endif
+	Check(!CompletedVpxPairing(KIKI_IC_PROFILE, 0, KIKI_IC_LINKED) &&
+	      !CompletedVpxPairing(KIKI_IC_ACCEPT, 1, KIKI_IC_LINKED) &&
+	      !CompletedVpxPairing(KIKI_IC_BEGIN, 0, KIKI_IC_CODE) &&
+	      !CompletedVpxPairing(KIKI_IC_CHECK, 0, KIKI_IC_PENDING) &&
+	      !CompletedVpxPairing(KIKI_IC_CANCEL, 0, KIKI_IC_CLOSED),
+	      "Profile reads and unsuccessful attempts leave Gadget preferences alone");
 	MsgPluginAPI msg {};
 	msg.GetMsgID = GetMessage;
 	msg.BroadcastMsg = Broadcast;
@@ -418,6 +431,12 @@ int main()
 	      std::strstr(Find("Results.Last").label, "Riley") && std::strstr(Find("Results.Count").label, "4 achievements") &&
 	      !std::strcmp(Find("Results.Award.1").label, "Ball 4") && !On("highlights", "Results.Award.4"),
 	      "Latest player by report time, with up to three newest awards");
+	Toggle("Keys.Quick");
+	settings.PlayerFrame(false);
+	held[5] = true; settings.PlayerFrame(false); held[5] = false;
+	Check(std::strstr(Find("Keys.Slot1").label, "Alex") && std::strstr(Find("Keys.Slot1").label, "B"),
+	      "Quick capture uses the connected player without opening a slot or a save dialog");
+	Toggle("Keys.Slot1"); Toggle("Keys.Clear");
 	Toggle("Keys.Slot1");
 	const auto firstPicker = Draft("keys", "Keys.Player");
 	const auto firstKey = Draft("keys", "Keys.Name");

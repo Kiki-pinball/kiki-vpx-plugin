@@ -1,15 +1,64 @@
 // license:GPLv3+
 #include "KikiSettingsUI.h"
+#include <bit>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <mmsystem.h>
 #else
 #include <dlfcn.h>
 #endif
 
 namespace Kiki {
+
+// Match Gadget's Windows joystick numbers. Poll only assigned devices in play.
+static std::array<uint32_t, 16> Buttons(const PlayerKeys::Bindings& saved, bool capture)
+{
+	std::array<uint32_t, 16> buttons{};
+#ifdef _WIN32
+	if (!capture && std::none_of(saved.begin(), saved.end(), [](const auto& k) { return k.button; })) return buttons;
+	struct Joysticks {
+		HMODULE lib = LoadLibraryExW(L"winmm.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+		decltype(&joyGetPosEx) read = lib ? reinterpret_cast<decltype(&joyGetPosEx)>(GetProcAddress(lib, "joyGetPosEx")) : nullptr;
+		std::array<ULONGLONG, 16> retry{};
+		~Joysticks() { if (lib) FreeLibrary(lib); }
+	};
+	static Joysticks joy;
+	if (!joy.read) return buttons;
+	const auto now = GetTickCount64();
+	for (unsigned i = 0; i < buttons.size(); ++i) {
+		if (now < joy.retry[i] || (!capture && std::none_of(saved.begin(), saved.end(),
+			[i](const auto& k) { return k.button && (k.button-1)/32 == i; }))) continue;
+		JOYINFOEX info{};
+		info.dwSize = sizeof(info);
+		info.dwFlags = JOY_RETURNBUTTONS;
+		if (joy.read(i, &info) == JOYERR_NOERROR) buttons[i] = info.dwButtons;
+		else joy.retry[i] = now + 2000;
+	}
+#else
+	(void)saved; (void)capture;
+#endif
+	return buttons;
+}
+
+std::string SettingsUI::ShortcutLabel(const PlayerKey& key) const
+{
+	std::string label;
+	if (key.code) {
+		if (key.modifiers & 1) label += "Ctrl+";
+		if (key.modifiers & 2) label += "Alt+";
+		if (key.modifiers & 4) label += "Shift+";
+		if (key.modifiers & 8) label += "Win+";
+		label += m_keyboard.Name(key.code);
+	}
+	if (key.button) {
+		if (!label.empty()) label += " / ";
+		label += "Controller " + std::to_string((key.button-1)/32+1) + " button " + std::to_string((key.button-1)%32+1);
+	}
+	return label;
+}
 
 PlayerKeyboard SettingsUI::HostKeyboard()
 {
@@ -68,6 +117,11 @@ void SettingsUI::LoginKey(const PlayerKey& key)
 {
 #ifdef KIKI_IC_MODE
 	if (!m_pair || key.uuid.empty()) return;
+	if (key.followDefault) {
+		PairedLoginKey(true);
+		PairedLoginKey(false);
+		return;
+	}
 	// Re-check the exact target on press. The roster can change in another
 	// host while the settings menu is closed. Never fall back to a default.
 	try {
@@ -103,31 +157,77 @@ void SettingsUI::LoginKey(const PlayerKey& key)
 void SettingsUI::PlayerFrame(bool playing)
 {
 	if (!m_extended || !m_keyboard) return;
+#ifdef _WIN32
+	// A connected Gadget also observes raw input. Advertise that this VPX
+	// process handles IC shortcuts itself, including while its menu is open.
+	struct InputOwner {
+		HANDLE handle = CreateEventW(nullptr, TRUE, FALSE,
+			(L"Local\\Kiki.IC.PlayerKeys." + std::to_wstring(GetCurrentProcessId())).c_str());
+		~InputOwner() { if (handle) CloseHandle(handle); }
+	};
+	static InputOwner owner;
+#endif
+	const auto keys = m_keyboard.Keys();
+	if (keys.empty()) m_keysFocused = false;
+	else if (!m_keysFocused && !m_capturing) { m_keys.Reload(); m_keysFocused = true; }
 	if (m_capturing) {
-		const auto keys = m_keyboard.Keys();
 		if (!m_sheetOpen || keys.empty() || std::chrono::steady_clock::now() >= m_captureUntil) {
-			m_keyMessage = "Capture stopped. Choose Capture key to try again.";
+			m_keyMessage = "Capture stopped. No change saved.";
 		} else {
 			const auto pressed = std::find(keys.begin() + 1, keys.end(), true);
-			if (pressed == keys.end()) { m_released = true; return; }
+			const auto buttons = Buttons(m_keys.Saved(), true);
+			unsigned button = 0;
+			for (unsigned i = 0; i < buttons.size() && !button; ++i)
+				if (buttons[i]) button = 32*i + std::countr_zero(buttons[i]) + 1;
+			if (pressed == keys.end() && !button) { m_released = true; return; }
 			if (!m_released) return;
-			m_keyText = m_keyboard.Name(static_cast<int>(pressed - keys.begin()));
-			m_keyMessage = "Captured " + m_keyText + ". Choose Save assignment to use it.";
+			const int code = pressed == keys.end() ? 0 : int(pressed - keys.begin());
+			if (!m_quickOwner.empty()) {
+				const auto& saved = m_keys.Saved();
+				auto slot = std::find_if(saved.begin(), saved.end(), [&](const auto& k) {
+					return k.account && k.uuid == m_quickOwner;
+				});
+				if (slot == saved.end()) slot = std::find_if(saved.begin(), saved.end(), [](const auto& k) { return !k.Assigned(); });
+				if (code == 41) m_keyMessage = "No change saved.";
+				else if (!OnlinePlayers() || m_quickOwner != m_connectedId) m_keyMessage = "Profile changed. Try again.";
+				else if (slot == saved.end()) m_keyMessage = "All four keys are assigned. Edit one in Player keys.";
+				else {
+					PlayerKey next = *slot;
+					next.uuid = m_quickOwner;
+					next.account = true;
+					if (code) { next.code = code; next.modifiers = KeyModifiers(keys, code); }
+					else next.button = button;
+					m_keyMessage = m_keys.Save(size_t(slot-saved.begin()), next);
+					if (m_keyMessage.empty()) {
+						m_keyMessage = ShortcutLabel(next) + " saved for " + m_ownerName + ".";
+						if (!m_keys.Persistent()) m_keyMessage += " This session only.";
+						if (!Enabled("IcOnline")) m_keyMessage += " Enable player login and restart the table.";
+					}
+				}
+			} else {
+				m_captureButton = code ? 0 : button;
+				m_keyText = code ? m_keyboard.Name(code) : "";
+				m_keyModifiers = code ? KeyModifiers(keys, code) : 0;
+				m_keyMessage = "Captured " + ShortcutLabel({"", false, code, m_keyModifiers, m_captureButton}) + ". Choose Save assignment to use it.";
+			}
 		}
+		m_quickOwner.clear();
 		m_capturing = false;
 		Refresh();
 		return;
 	}
-	if (!playing || m_sheetOpen) { m_keys.Disarm(); return; }
+	if (!playing || m_sheetOpen || keys.empty()) { m_keys.Disarm(); return; }
 	const auto& saved = m_keys.Saved();
-	if (std::none_of(saved.begin(), saved.end(), [](const auto& k) { return k.code != 0; })) return;
-	const int index = m_keys.Pressed(m_keyboard.Keys());
+	if (std::none_of(saved.begin(), saved.end(), [](const auto& k) { return k.Assigned(); })) return;
+	const int index = m_keys.Pressed(keys, Buttons(saved, false));
 	if (index >= 0) LoginKey(saved[index]);
 }
 
 void SettingsUI::CloseKeyEditor()
 {
 	m_keySlot = -1;
+	m_quickOwner.clear();
+	m_captureButton = m_keyModifiers = 0;
 	m_capturing = m_released = false;
 	if (m_creatingForKeys) m_editing = false;
 	m_creatingForKeys = false;
@@ -148,7 +248,8 @@ void SettingsUI::ChooseSlot(int index)
 		const auto& p = m_roster.players[i];
 		if (binding.uuid == p.uuid && binding.account == p.account) {
 			m_roster.index = static_cast<int>(i);
-			m_keyText = m_keyboard.Name(binding.code);
+			if (binding.code) m_keyText = m_keyboard.Name(binding.code);
+			m_keyModifiers = binding.modifiers;
 			break;
 		}
 	}
@@ -162,8 +263,13 @@ void SettingsUI::SaveKey(bool clear)
 	if (!clear) {
 		const auto* selected = m_roster.current();
 		if (!selected) return;
-		key = {selected->uuid, selected->account, m_keyboard.Code(m_keyText)};
-		if (!key.code) {
+		key = {selected->uuid, selected->account, m_keyboard.Code(m_keyText), m_keyModifiers, m_captureButton};
+		const auto& old = m_keys.Saved()[m_keySlot];
+		if (old.uuid == key.uuid && old.account == key.account) {
+			if (m_captureButton) { key.code = old.code; key.modifiers = old.modifiers; }
+			else if (key.code) key.button = old.button;
+		}
+		if (!key.Assigned()) {
 			m_keyMessage = "Choose Capture key or enter a valid key name.";
 			Refresh();
 			return;
@@ -172,7 +278,7 @@ void SettingsUI::SaveKey(bool clear)
 	m_keyMessage = m_keys.Save(m_keySlot, key);
 	if (m_keyMessage.empty()) {
 		m_keyMessage = clear ? "Assignment cleared." :
-			"Press " + m_keyboard.Name(key.code) + " in a game to log in as " + m_roster.current()->name + ".";
+			"Press " + ShortcutLabel(key) + " in a game to log in as " + m_roster.current()->name + ".";
 		if (!m_keys.Persistent()) m_keyMessage += " This session only.";
 		CloseKeyEditor();
 	}
@@ -253,6 +359,42 @@ void SettingsUI::EditorItems(Rows& rows)
 #endif
 }
 
+void SettingsUI::StartCapture()
+{
+	m_keyMessage.clear();
+	m_capturing = true;
+	m_released = false;
+	m_captureUntil = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	Refresh();
+}
+
+void SettingsUI::QuickKeyItems(Rows& rows)
+{
+	if (!m_extended || !m_keyboard || !OnlinePlayers() || m_connectedId.empty()) return;
+	if (!m_quickOwner.empty() && m_capturing) {
+		rows.Text("Keys.QuickWait", "Release controls, then press a key or button. Esc cancels.");
+		rows.Action("Keys.QuickStop", "Cancel", "Keep existing shortcuts.", [](void* p) {
+			auto& s = *static_cast<SettingsUI*>(p);
+			s.CloseKeyEditor();
+			s.Refresh();
+		});
+		return;
+	}
+	const auto& saved = m_keys.Saved();
+	const auto current = std::find_if(saved.begin(), saved.end(), [&](const auto& key) {
+		return key.account && key.uuid == m_connectedId;
+	});
+	std::string label = "Set login key for " + m_ownerName;
+	if (current != saved.end()) label = "Change login key for " + m_ownerName + "   /   " + ShortcutLabel(*current);
+	rows.Action("Keys.Quick", label, "Press an unused key or button to save it immediately.", [](void* p) {
+		auto& s = *static_cast<SettingsUI*>(p);
+		s.CloseKeyEditor();
+		s.m_quickOwner = s.m_connectedId;
+		s.StartCapture();
+	});
+	rows.Text("Keys.QuickStatus", m_keyMessage);
+}
+
 void SettingsUI::KeyItems(Rows& rows)
 {
 	if (!m_extended) return;
@@ -274,11 +416,12 @@ void SettingsUI::KeyItems(Rows& rows)
 			const auto& key = m_keys.Saved()[i];
 			std::string label = "Slot " + std::to_string(i + 1) + "   ";
 			std::string tip = "Choose a player, then assign a key.";
-			if (key.code) {
+			if (key.Assigned()) {
 				const auto player = std::find_if(m_roster.players.begin(), m_roster.players.end(), [&](const auto& p) {
 					return p.uuid == key.uuid && p.account == key.account;
 				});
-				label += (player == m_roster.players.end() ? "Unavailable" : player->name) + "   /   " + m_keyboard.Name(key.code);
+				label += (key.followDefault ? "Default player" : player == m_roster.players.end() ? "Unavailable" : player->name) +
+					std::string("   /   ") + ShortcutLabel(key);
 				tip = (key.account ? "Kiki IC." : "Local.") + std::string(" Select to change or clear this key.");
 			} else label += "Choose player";
 			rows.Action(rows.Hold("Keys.Slot" + std::to_string(i + 1)), label, tip, choose[i]);
@@ -306,7 +449,7 @@ void SettingsUI::KeyItems(Rows& rows)
 			rows.items.push_back(item);
 			rows.Header("Keys.Input", "Login key");
 			if (m_capturing) {
-				rows.Text("Keys.Wait", "Release the controls, then press one key within 10 seconds.");
+				rows.Text("Keys.Wait", "Release controls, then press a key or button within 10 seconds.");
 				rows.Action("Keys.Stop", "Stop capture", "Leave the assignment unchanged.", [](void* p) {
 					auto& s = *static_cast<SettingsUI*>(p);
 					s.m_capturing = false;
@@ -316,11 +459,7 @@ void SettingsUI::KeyItems(Rows& rows)
 				rows.Action("Keys.Capture", "Capture key", "Press an unused key or a cabinet button mapped to a key.", [](void* p) {
 					auto& s = *static_cast<SettingsUI*>(p);
 					if (!s.m_sheetOpen || s.m_keySlot < 0) return;
-					s.m_keyMessage.clear();
-					s.m_capturing = true;
-					s.m_released = false;
-					s.m_captureUntil = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-					s.Refresh();
+					s.StartCapture();
 				});
 				PagedUIItemDef key {};
 				key.id = rows.DraftId("Keys.Name");
@@ -334,6 +473,7 @@ void SettingsUI::KeyItems(Rows& rows)
 					[](void* p, const char* value) {
 						auto& s = *static_cast<SettingsUI*>(p);
 						s.m_keyText = value ? value : "";
+						s.m_keyModifiers = s.m_captureButton = 0;
 						if (!s.m_keyMessage.empty()) { s.m_keyMessage.clear(); s.Refresh(); }
 					}};
 				rows.items.push_back(key);
@@ -342,7 +482,7 @@ void SettingsUI::KeyItems(Rows& rows)
 				});
 			} else rows.Text("Keys.Unavailable", "This VPX build does not expose SDL keyboard input. Use the login actions instead.");
 		} else rows.Text("Keys.Empty", "Create a local player or connect a Kiki IC profile first.");
-		if (m_keys.Saved()[m_keySlot].code && !m_capturing)
+		if (m_keys.Saved()[m_keySlot].Assigned() && !m_capturing)
 			rows.Action("Keys.Clear", "Clear assignment", "Keep the player and remove the shortcut.", [](void* p) {
 				static_cast<SettingsUI*>(p)->SaveKey(true);
 			});

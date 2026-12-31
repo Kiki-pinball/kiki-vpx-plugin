@@ -292,6 +292,7 @@ void MSGPIAPI SettingsUI::BeginEdit(void* context)
 {
 	auto& self = *static_cast<SettingsUI*>(context);
 	self.m_sheetOpen = true;
+	self.m_keys.Reload();
 	self.m_keys.Disarm();
 	RefreshPlayers(context);
 	self.BuildRoster();
@@ -539,7 +540,8 @@ void SettingsUI::PlayerItems(Section section, std::vector<PagedUIItemDef>& items
 		if (m_extended && m_roster.players.empty())
 			info("Ic.Anonymous", "You can play without signing in.");
 		const auto& saved = m_keys.Saved();
-		const auto count = std::count_if(saved.begin(), saved.end(), [](const auto& k) { return k.code != 0; });
+		const auto count = std::count_if(saved.begin(), saved.end(), [](const auto& k) { return k.Assigned(); });
+		QuickKeyItems(rows);
 		if (m_extended) rows.Link(Section::Keys, "Player keys",
 			std::to_string(count) + " of 4 assigned. Choose a player, then a key.");
 		if (LocalPlayersOnly())

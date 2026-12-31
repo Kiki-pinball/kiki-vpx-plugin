@@ -231,7 +231,10 @@ table. Restart the table if needed. You can always play without signing in.
 The game assigns each scan to a position. Player keys are shortcuts, so
 their numbers do not reserve positions in a game.
 
-- Open **Player keys** and choose one of four shortcuts. Select an existing
+- For your connected Kiki IC profile, choose **Set login key** under
+  **Players & Login**. Release the controls and press an unused key or
+  Windows controller button. It saves immediately. Esc cancels.
+- To manage all four shortcuts, open **Player keys**. Select an existing
   player or choose **Create player**, then capture a key or enter a key
   name and save. VPX can still act on the same key, so choose an unused one.
 - Open **Login settings** and choose **Create local player** for a private
@@ -257,6 +260,17 @@ their numbers do not reserve positions in a game.
 - **Player Login on Add Credit 2** is off by default. Enabling it replaces
   that credit action during Kiki games. With the optional invite shortcut,
   tap for login or hold for one second and release to start inviting.
+
+On Windows, Gadget and the plugin share the four player shortcuts in
+`kiki/player-keys.ini` under the selected VPX preferences folder. Switch back
+to the other app to pick up changes. A previously saved VPX shortcut takes
+priority over a Gadget shortcut in the same slot. The plugin still reads
+`player-keys.txt` for slots without an INI entry.
+
+Pairing in Gadget enables player login in VPX. Pairing in VPX enables
+Gadget's **Enable Insider Connected by default** setting the next time it
+opens or regains focus. Per-game overrides still apply. You can turn login
+off again without losing your pairing.
 
 Gadget is optional. The runtime manages the roster. A configured player
 store takes priority over the standalone player settings. Local play works
