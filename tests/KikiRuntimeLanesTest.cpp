@@ -310,10 +310,13 @@ void FaultIsReportedPromptly(const Installation& installation)
 	Kiki::KikiRuntime runtime;
 	Start(runtime, installation);
 	Check(runtime.Running(), "running before the fault");
+	Check(runtime.FailureDetail().empty(), "a running game has no failure");
 	fixture.machine = KIKI_HOST_FAULTED;
 	Check(Eventually([&] { return !runtime.Running(); }), "a faulted game stops running");
 	Check(Eventually([] { return fixture.failures.load() == 1; }), "the host hears about the fault once");
+	Check(runtime.FailureDetail() == "Guest exited", "the notification can show the host failure before teardown");
 	runtime.Stop();
+	Check(runtime.FailureDetail().empty(), "a closed session cannot report a stale failure");
 }
 
 // A guest that asks to restart is starting, not stopped, at every moment the
@@ -514,7 +517,7 @@ KIKI_HOST_API int32_t KIKI_HOST_CALL kiki_host_get_status(kiki_host_session*, ki
 	Park(fixture.parkStatus, fixture.statusParked);
 	const uint32_t phase = fixture.phase;
 	result->state = phase == KIKI_HOST_RUNNING ? fixture.machine.load() : phase;
-	result->error = nullptr;
+	result->error = result->state == KIKI_HOST_FAULTED ? "Guest exited" : nullptr;
 	return KIKI_HOST_OK;
 }
 

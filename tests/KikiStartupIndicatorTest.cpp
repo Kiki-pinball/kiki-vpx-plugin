@@ -6,8 +6,75 @@
 #include <cassert>
 #include <limits>
 
+namespace {
+struct Notifications {
+	inline static unsigned next = 0, updates = 0;
+	inline static int duration = 0;
+	inline static std::string text;
+	inline static bool available = false;
+	static unsigned PushNotification(const char* label, int ms)
+	{
+		if (!available) return 0;
+		text = label;
+		duration = ms;
+		return ++next;
+	}
+	static unsigned UpdateNotification(unsigned id, const char* label, int ms)
+	{
+		assert(id && id == next);
+		++updates;
+		text = label;
+		duration = ms;
+		return id;
+	}
+};
+
+void TestPreparedStartup()
+{
+	Notifications ui;
+	Kiki::PreparedStartupNotice notice;
+	notice.begin(true, 100);
+	notice.frame(&ui, false, false, 100);
+	assert(!ui.next && notice.pending());
+	ui.available = true;
+	notice.frame(&ui, false, false, 116);
+	assert(ui.next == 1 && ui.text.find("starting") != std::string::npos);
+	notice.frame(&ui, false, false, 132);
+	assert(!ui.updates);
+	notice.frame(&ui, false, true, 10100);
+	assert(ui.updates == 1 && ui.text.find("10 s") != std::string::npos);
+	notice.frame(&ui, true, false, 22100);
+	assert(ui.next == 1 && ui.updates == 2 && notice.pending());
+	notice.frame(&ui, true, true, 22120);
+	assert(!notice.pending() && ui.text.empty() && !ui.duration);
+	notice.begin(true, 25000);
+	notice.frame(&ui, false, false, 25000);
+	notice.fail(&ui, "The game exited during startup.");
+	assert(!notice.pending() && ui.next == 2 && ui.duration == 15000);
+	assert(ui.text.find("exited during startup") != std::string::npos);
+	notice.clear(&ui);
+	assert(ui.duration == 15000); // Stop must not erase a failure.
+	notice.begin(false, 50000);
+	notice.frame(&ui, false, false, 51000);
+	assert(ui.next == 2);
+	notice.fail(&ui, {});
+	assert(ui.next == 3 && ui.text.find("VPX log") != std::string::npos);
+	notice.begin(true, 60000);
+	notice.frame(&ui, true, true, 60000);
+	assert(!notice.pending() && ui.next == 3);
+	notice.fail(&ui, "Game process exited.");
+	assert(!notice.active() && ui.next == 4 && ui.text.find("stopped unexpectedly") != std::string::npos);
+	notice.begin(true, 70000);
+	notice.frame(&ui, false, false, 70000);
+	notice.clear(&ui);
+	notice.fail(&ui, "late failure");
+	assert(!notice.active() && ui.next == 5 && !ui.duration);
+}
+}
+
 int main()
 {
+	TestPreparedStartup();
 	using Kiki::StartupBanner;
 	using Kiki::StartupBannerForSnapshot;
 	for (const auto banner : {StartupBanner::Initializing, StartupBanner::Unknown}) {

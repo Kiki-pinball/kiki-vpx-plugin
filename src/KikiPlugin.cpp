@@ -38,6 +38,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -125,6 +126,8 @@ char effectiveControllerGameId[128] = "kiki";
 KikiRuntime runtime;
 SettingsUI settingsUI;
 std::atomic<bool> gameAnnounced { false };
+PreparedStartupNotice preparedNotice;
+
 bool feedbackActive = false;
 bool insertDisplayAnnounced = false;
 /* A native system publishes its main display size with its first frame, so
@@ -154,7 +157,7 @@ MSGPI_BOOL_VAL_SETTING(debugProp, "Debug", "Debug Logs",
 MSGPI_BOOL_VAL_SETTING(pauseWithVpxProp, "PauseWithVPX", "Pause with VPX",
    "Freeze the Spike 2 game when the table requests a pause. Changes apply on the next pause.", true, true);
 MSGPI_BOOL_VAL_SETTING(showStartupMessagesProp, "ShowStartupMessages", "Show startup messages",
-   "Show initialization messages on this table's main display; changes apply on the next start", true, true);
+   "Show initialization messages while the game starts; changes apply on the next start", true, true);
 MSGPI_STRING_VAL_SETTING(debugPathProp, "DebugPath", "Debug Path",
    "Folder where debug run logs are stored (defaults to <prefs>/kiki)", true, "", 1024);
 MSGPI_BOOL_VAL_SETTING(icLoginKeyProp, "IcPairedLoginKey", "Player Login on Add Credit 2",
@@ -363,6 +366,7 @@ std::string DebugRunDir(const KikiRuntimeConfig& config)
 bool BuildRuntimeConfig(KikiRuntimeConfig& config, std::optional<ResolvedProfile>& resolved, std::string* error)
 {
 	config.profileId = GetControllerProfileId();
+	config.showStartupMessages = showStartupMessagesProp_Val;
 	if (controlProp_Val) {
 		config.controlPort = static_cast<uint16_t>(atoi(controlPortProp_Val));
 		config.controlBindAddress = controlBindAddressProp_Val;
@@ -400,7 +404,6 @@ bool BuildRuntimeConfig(KikiRuntimeConfig& config, std::optional<ResolvedProfile
 	if (!ResolveAssetPaths(config, *profile, error))
 		return false;
 	config.playerUuid = playerUuidProp_Val;
-	config.showStartupMessages = showStartupMessagesProp_Val;
 	config.runDir = DebugRunDir(config);
 	if (!ConfigureNodebusCapture(debugProp_Val)) {
 		if (error) *error = "Unable to configure Nodebus command capture";
@@ -492,6 +495,8 @@ void MSGPIAPI OnMainDisplayAppeared(void*)
 
 void MSGPIAPI OnRuntimeFailure(void*)
 {
+	if (preparedNotice.active())
+		preparedNotice.fail(vpxApi, runtime.FailureDetail());
 	StopGame();
 }
 
@@ -764,6 +769,7 @@ void MSGPIAPI OnVpxGameStart(const unsigned int, void*, void*)
 	// Current VPX sends this after table Init. Preserve the authored display
 	// mapping and UI capabilities; the previous table was cleared at game end.
 	RegisterSettings();
+	if (preparedNotice.pending()) preparedNotice.enabled = showStartupMessagesProp_Val;
 }
 
 void MSGPIAPI OnIcPhysics(const unsigned int, void*, void*)
@@ -771,8 +777,16 @@ void MSGPIAPI OnIcPhysics(const unsigned int, void*, void*)
 	icPhysicsAdvanced = true;
 }
 
+uint64_t StartupTimeMs()
+{
+	return std::chrono::duration_cast<std::chrono::milliseconds>(
+		std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
 void MSGPIAPI OnIcFrame(const unsigned int, void*, void*)
 {
+	if (preparedNotice.pending())
+		preparedNotice.frame(vpxApi, runtime.SystemReady(), mainDisplayAnnounced, StartupTimeMs());
 	// Frames continue while editing. Only dispatch in-game shortcuts when
 	// the playfield advanced, never when typing in the settings sheet.
 	settingsUI.PlayerFrame(icPhysicsAdvanced && gameAnnounced.load());
@@ -930,7 +944,11 @@ bool StartGame(std::string* error)
 	BuildDeviceDefs();
 	KikiRuntimeConfig config;
 	std::optional<ResolvedProfile> profile;
-	if (!BuildRuntimeConfig(config, profile, error) || !runtime.Start(config, *profile, RuntimeHost(), error)) {
+	const bool configured = BuildRuntimeConfig(config, profile, error);
+	if (profile && UsesPreparedGame(profile->get()) && !gameAnnounced)
+		preparedNotice.begin(config.showStartupMessages, StartupTimeMs());
+	if (!configured || !runtime.Start(config, *profile, RuntimeHost(), error)) {
+		preparedNotice.fail(vpxApi, error ? *error : std::string{});
 		StopGame();
 		return false;
 	}
@@ -954,6 +972,7 @@ void BroadcastFeedbackEvent(char type, int number, int value)
 
 void StopGame()
 {
+	preparedNotice.clear(vpxApi);
 	feedbackActive = false;
 	runtime.Stop();
 	realtimeAudio.Take();

@@ -128,6 +128,7 @@ public:
 		std::string* error);
 	void Stop();
 	bool Running() const;
+	std::string FailureDetail() const;
 	bool SystemReady() const { return m_systemReady; }
 	// Copies cached metadata under the lifecycle lock; never calls the module.
 	std::string SystemCatalog(const std::string& profile = {}) const;

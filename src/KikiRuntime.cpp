@@ -365,6 +365,17 @@ bool KikiRuntime::Running() const
 	return m_session && m_pumpRunning && (state == KIKI_HOST_RUNNING || state == KIKI_HOST_STARTING);
 }
 
+std::string KikiRuntime::FailureDetail() const
+{
+	// Called by the queued failure handler before Stop destroys the session.
+	// The pump must have given up the status lane before we can query it.
+	std::lock_guard<std::mutex> lifecycle(m_lifecycleMutex);
+	auto info = HostRecord<kiki_host_status>();
+	if (m_session && !m_pumpRunning && kiki_host_get_status(m_session, &info) == KIKI_HOST_OK && info.error)
+		return info.error;
+	return {};
+}
+
 bool KikiRuntime::DeviceStateAvailable() const
 {
 	std::lock_guard<std::mutex> lifecycle(m_lifecycleMutex);

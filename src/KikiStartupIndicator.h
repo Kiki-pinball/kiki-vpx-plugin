@@ -6,9 +6,65 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace Kiki {
+
+// A prepared game's display does not exist while it boots. Use the player's
+// own overlay until the host is running and its first main frame has arrived.
+// Only the VPX main thread touches this state or the notification API.
+struct PreparedStartupNotice {
+	enum class Phase { Idle, Starting, Playing };
+	Phase phase = Phase::Idle;
+	bool enabled = false;
+	unsigned int id = 0;
+	uint64_t started = 0, refresh = 0;
+
+	void begin(bool show, uint64_t now)
+	{
+		*this = {Phase::Starting, show, 0, now, now};
+	}
+
+	bool pending() const { return phase == Phase::Starting; }
+	bool active() const { return phase != Phase::Idle; }
+
+	void clear(auto* api)
+	{
+		if (id && api && api->UpdateNotification)
+			api->UpdateNotification(id, "", 0);
+		*this = {};
+	}
+
+	void frame(auto* api, bool running, bool hasDisplay, uint64_t now)
+	{
+		if (!pending()) return;
+		if (running && hasDisplay) {
+			clear(api);
+			phase = Phase::Playing;
+			return;
+		}
+		if (!enabled || now < refresh || !api || !api->PushNotification) return;
+		const auto seconds = (now - started) / 1000;
+		const std::string label = seconds < 10 ? "Kiki is starting the game..."
+			: "Kiki is still starting the game (" + std::to_string(seconds) + " s)...";
+		id = id && api->UpdateNotification ? api->UpdateNotification(id, label.c_str(), 4000)
+		                                  : api->PushNotification(label.c_str(), 4000);
+		// VPX returns zero before its in-game UI exists. Retry on the next frame.
+		refresh = id ? now + 1000 : now;
+	}
+
+	void fail(auto* api, const std::string& reason)
+	{
+		if (active() && api && api->PushNotification) {
+			std::string message = pending() ? "Kiki couldn't start the game. " : "The game stopped unexpectedly. ";
+			message += reason.empty() ? "Check the VPX log for details." : reason;
+			if (id && api->UpdateNotification) api->UpdateNotification(id, message.c_str(), 15000);
+			else api->PushNotification(message.c_str(), 15000);
+		}
+		*this = {};
+	}
+};
 
 enum class StartupBanner { Hidden, Initializing, Unknown };
 
