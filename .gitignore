@@ -14,5 +14,6 @@ __pycache__/
 /.claude/
 /.codex/
 AGENTS.md
+!/AGENTS.md
 CLAUDE.md
 /tools/knowledge/
