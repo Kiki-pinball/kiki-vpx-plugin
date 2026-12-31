@@ -1,5 +1,6 @@
 #include "KikiHost.h"
 // license:GPLv3+
+#include "KikiRomEdition.h"
 #include "KikiSetup.h"
 #include "game_library/GameInstallation.h"
 #ifdef KIKI_TEST_ADDITIONAL_PROFILES
@@ -78,6 +79,30 @@ int main(int argc, char** argv)
 		const fs::path table = fixture / "table";
 		const fs::path bank = table / Path("bank-\xe6\x97\xa5\xe6\x9c\xac");
 		fs::create_directories(bank);
+#ifdef _WIN32
+		const auto file = table / "Game.vpx";
+		const auto otherFile = table / "Other.vpx";
+		std::ofstream(file) << "test";
+		std::ofstream(otherFile) << "other";
+		const auto mod = bank / "bm66_114h_custom.zip";
+		const auto modState = bank / "states" / "batman_66-1.14.0";
+		_wputenv_s(L"KIKI_EDITION_TABLE", file.c_str());
+		_wputenv_s(L"KIKI_EDITION_PROFILE", L"BATMAN_66/1.14.0");
+		_wputenv_s(L"KIKI_EDITION_ROM", mod.c_str());
+		_wputenv_s(L"KIKI_EDITION_STATE", modState.c_str());
+		const auto selected = Kiki::SelectedRomEdition(file, settings.profileId);
+		Check(Path(selected.rom) == mod && Path(selected.state) == modState,
+			"selected ROM and save reach the matching table together");
+		Check(Kiki::SelectedRomEdition(otherFile, settings.profileId).rom.empty() &&
+			Kiki::SelectedRomEdition(file, "BATMAN_66/1.13.0").rom.empty(),
+			"other editor tables and profiles retain their own paths");
+		_wputenv_s(L"KIKI_EDITION_STATE", L"");
+		Check(Kiki::SelectedRomEdition(file, settings.profileId).rom.empty(),
+			"never apply a ROM override without its save");
+		_wputenv_s(L"KIKI_EDITION_TABLE", L"");
+		_wputenv_s(L"KIKI_EDITION_PROFILE", L"");
+		_wputenv_s(L"KIKI_EDITION_ROM", L"");
+#endif
 		std::string bankPath;
 		Check(Kiki::ResolveNodeLcdBankPath({}, "", &bankPath, &error) && bankPath.empty(),
 			"empty bank setting needs no active table");

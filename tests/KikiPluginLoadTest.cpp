@@ -20,7 +20,7 @@ int main(int argc, char** argv)
 	}
 	bool valid = !GetProcAddress(plugin, "KikiRuntimeProviderV1");
 	for (const char* symbol : {"KikiPluginLoad", "KikiPluginUnload", "KikiScorePolicyV1",
-	                           "KikiRomSetsV1", "KikiRomSetsV2", "KikiProfileZipV1"}) {
+	                           "KikiRomSetsV1", "KikiRomSetsV2", "KikiRomEditionV1", "KikiProfileZipV1"}) {
 		if (!GetProcAddress(plugin, symbol)) {
 			std::cerr << "Missing plugin export: " << symbol << '\n';
 			valid = false;

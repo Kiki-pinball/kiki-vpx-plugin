@@ -27,6 +27,7 @@
 #include "KikiPlugin.h"
 #include "KikiRuntime.h"
 #include "KikiSetup.h"
+#include "KikiRomEdition.h"
 #include "KikiTopper.h"
 #include "KikiVersion.h"
 #include "KikiScoreEligibility.h"
@@ -241,14 +242,15 @@ std::string GetControllerProfileId()
 
 bool ResolveAssetPaths(KikiRuntimeConfig& config, const kiki_host_profile& profile, std::string* error)
 {
-	std::filesystem::path tableDir;
+	std::filesystem::path tableDir, tableFile;
 	if (vpxApi) {
 		VPXTableInfo info;
 		memset(&info, 0, sizeof(info));
 		vpxApi->GetTableInfo(&info);
 		if (info.path && info.path[0]) {
 			try {
-				tableDir = PluginStrings::PathFromNative(info.path).parent_path();
+				tableFile = PluginStrings::PathFromNative(info.path);
+				tableDir = tableFile.parent_path();
 			} catch (const std::exception&) {
 				if (error)
 					*error = "Kiki cannot represent the active table path";
@@ -260,6 +262,11 @@ bool ResolveAssetPaths(KikiRuntimeConfig& config, const kiki_host_profile& profi
 	settings.imagesRoot = imagesPathProp_Val;
 	settings.statesRoot = statesPathProp_Val;
 	settings.profileId = config.profileId.c_str();
+	const auto edition = SelectedRomEdition(tableFile, config.profileId);
+	if (!edition.rom.empty()) {
+		settings.game = settings.sysroot = edition.rom.c_str();
+		settings.state = edition.state.c_str();
+	}
 	auto inventory = HostRecord<kiki_host_inventory>();
     if (kiki_host_get_inventory(profile.index, &inventory)) {
         if (error) *error = "Kiki machine inventory unavailable";
@@ -1081,6 +1088,7 @@ MSGPI_EXPORT void MSGPIAPI KikiPluginUnload()
 extern "C" __declspec(dllexport) void KikiScorePolicyV1() {}
 extern "C" __declspec(dllexport) void KikiRomSetsV1() {}
 extern "C" __declspec(dllexport) void KikiRomSetsV2() {}
+extern "C" __declspec(dllexport) void KikiRomEditionV1() {}
 // Archives named by the exact installation ID work without a title catalog.
 extern "C" __declspec(dllexport) void KikiProfileZipV1() {}
 #endif
