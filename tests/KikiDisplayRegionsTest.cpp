@@ -20,7 +20,9 @@ static void CheckScoreView()
 	ScoreViewBuffer panel;
 	std::vector<uint8_t> frame(1360 * 768 * 3);
 	for (size_t i = 0; i < frame.size(); ++i) frame[i] = uint8_t(1 + i % 251);
-	const auto* first = panel.Pixels(1, 1360, 768, frame);
+	panel.Prepare(1360, 768, frame);
+	panel.Publish();
+	const auto* first = panel.Pixels(frame);
 	for (size_t y = 0; y < size.height; ++y) {
 		const auto* row = first + y * size.width * 3;
 		if (y >= 3 && y < 771)
@@ -29,15 +31,22 @@ static void CheckScoreView()
 			if (y < 3 || y >= 771 || x < 8 || x >= 1368)
 				Check(!(row[x*3] | row[x*3+1] | row[x*3+2]), "black LCD border");
 	}
-	Check(first == panel.Pixels(1, 1360, 768, frame), "reuse unchanged frame");
-	frame[0] = 99;
-	const auto* next = panel.Pixels(2, 1360, 768, frame);
+	Check(first == panel.Pixels(frame), "reuse unchanged frame");
 	const auto offset = (3 * size.width + 8) * 3;
+	for (int i = 90; i <= 99; ++i) {
+		frame[0] = uint8_t(i);
+		panel.Prepare(1360, 768, frame);
+		panel.Publish();
+		Check(first[offset] == 1, "producer never overwrites stalled consumer");
+	}
+	const auto* next = panel.Pixels(frame);
 	Check(first[offset] == 1 && next[offset] == 99, "prior frame survives next update");
 	for (const auto native : {ScoreViewBuffer::Dimensions{1920,1080}, {1280,720}, {128,32}, {800,480}}) {
 		const auto out = ScoreViewBuffer::Size(native.width, native.height);
+		panel.Prepare(native.width, native.height, frame);
+		panel.Publish();
 		Check(out.width == native.width && out.height == native.height &&
-			panel.Pixels(3, native.width, native.height, frame) == frame.data(), "other panels unchanged");
+			panel.Pixels(frame) == frame.data(), "other panels unchanged");
 	}
 }
 

@@ -599,7 +599,6 @@ void BuildDeviceDefs()
 		CTLPI_STATE_FORMAT_FLOAT, CTLPI_STATE_TYPE_CUSTOM, &GetCoilState, nullptr);
 }
 
-Kiki::ScoreViewBuffer scoreView;
 uint32_t mainDisplayContext = DISPLAY_RES_ID;
 uint32_t insertDisplayContext = INSERT_DISPLAY_RES_ID;
 
@@ -608,7 +607,7 @@ DisplayFrame MSGPIAPI GetRenderFrame(void* context)
 	if (*static_cast<const uint32_t*>(context) == INSERT_DISPLAY_RES_ID)
 		return runtime.InsertRenderFrame();
 	return runtime.DisplayIsDotMatrix() ? runtime.DmdRenderFrame()
-	                                    : runtime.ScoreViewFrame(scoreView);
+	                                    : runtime.ScoreViewFrame();
 }
 
 DisplayFrame MSGPIAPI GetIdentifyFrame(void*)
@@ -785,6 +784,7 @@ uint64_t StartupTimeMs()
 
 void MSGPIAPI OnIcFrame(const unsigned int, void*, void*)
 {
+	runtime.BeginPlayerFrame();
 	if (preparedNotice.pending())
 		preparedNotice.frame(vpxApi, runtime.SystemReady(), mainDisplayAnnounced, StartupTimeMs());
 	// Frames continue while editing. Only dispatch in-game shortcuts when

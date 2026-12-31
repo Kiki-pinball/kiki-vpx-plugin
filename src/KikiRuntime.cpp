@@ -237,6 +237,8 @@ bool KikiRuntime::Start(const KikiRuntimeConfig& request, const ResolvedProfile&
 	{
 		std::lock_guard<std::mutex> lock(m_frameMutex);
 		m_renderFrame.assign(size_t(displayWidth) * displayHeight * 3u, 0);
+		m_scoreView.Prepare(displayWidth, displayHeight, m_renderFrame);
+		m_scoreView.Publish();
 		for (DmdFrameSlot& slot : m_dmdFrames) {
 			slot.luminance.assign(
 				Kiki::DisplayIsDotMatrix(displayFormat) ? displayPixels : 0, 0.f);
@@ -339,9 +341,8 @@ void KikiRuntime::Stop()
 		m_feedbackCoils.clear();
 		m_feedbackOverflowWarned = false;
 		m_outputDropWarned = false;
-		ResetNativeSignals();
-		m_systemEventTimes.clear();
 	}
+	ResetNativeSignals();
 	{
 		std::lock_guard<std::mutex> lock(m_frameMutex);
 		ResetFrames();
@@ -432,12 +433,6 @@ bool KikiRuntime::QueueQrScanLocked(const std::string& payload, std::string* err
 bool KikiRuntime::DisplayIsDotMatrix() const
 {
 	return Kiki::DisplayIsDotMatrix(m_displayFormat.load());
-}
-
-DisplayFrame KikiRuntime::RenderFrame()
-{
-	std::lock_guard<std::mutex> lock(m_frameMutex);
-	return DisplayFrame { m_frameId, m_renderFrame.data() };
 }
 
 DisplayFrame KikiRuntime::DmdRenderFrame()
@@ -1015,6 +1010,8 @@ void KikiRuntime::ResetFrames()
 	m_startupRawFrame.clear();
 	m_displayRegions.Reset();
 	std::fill(m_renderFrame.begin(), m_renderFrame.end(), 0);
+	m_scoreView.Prepare(DisplayWidth(), DisplayHeight(), m_renderFrame);
+	m_scoreView.Publish();
 	for (DmdFrameSlot& slot : m_dmdFrames) {
 		std::fill(slot.luminance.begin(), slot.luminance.end(), 0.f);
 		std::fill(slot.shades.begin(), slot.shades.end(), 0);
@@ -1273,7 +1270,9 @@ void KikiRuntime::PumpDisplay()
 			m_stagingFrame = m_startupRawFrame;
 		}
 		DrawStartupBanner(m_stagingFrame, width, height, m_startupBanner, m_config.showStartupMessages);
+		m_scoreView.Prepare(width, height, m_stagingFrame);
 		std::lock_guard<std::mutex> lock(m_frameMutex);
+		m_scoreView.Publish();
 		m_displayRegions.Publish(1, width, height, m_stagingFrame);
 		m_renderFrame.swap(m_stagingFrame);
 		m_frameId++;

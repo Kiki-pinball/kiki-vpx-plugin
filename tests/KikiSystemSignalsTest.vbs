@@ -124,6 +124,14 @@ wide(0, 4) = -15.5 : wide(0, 8) = 1020004
 events = wide
 KikiTick
 Require capturedRow(0) = 6 And capturedRow(3) = 4 And capturedRow(4) = -15.5, "axis power-off preserves target and units"
+' Neighboring wide keys must never alias a packed address.
+KikiAddSystemSignal 2, 127, 16383, "Capture"
+KikiAddSystemSignal 2, 128, 0, "WrongCallback"
+KikiAddSystemSignal 2, 126, 32767, "WrongCallback"
+wide(0, 0) = 2.0 : wide(0, 1) = 127.0 : wide(0, 2) = 16383.0
+events = wide
+KikiTick
+Require capturedRow(1) = 127 And capturedRow(2) = 16383, "packed address boundary"
 KikiAddSystemSignal 1, 0, 5, "FailCallback"
 events = batch
 On Error Resume Next

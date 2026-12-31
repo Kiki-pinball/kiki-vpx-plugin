@@ -525,7 +525,13 @@ Function KikiSystemSignalKey(kind, controllerId, number)
 		If CDbl(value) <> Fix(CDbl(value)) Then Err.Raise 5, "KikiAddSystemSignal", "Output addresses must be integers"
 	Next
 	If CDbl(kind) < 1 Or CDbl(kind) > 6 Then Err.Raise 5, "KikiAddSystemSignal", "Unsupported output kind"
-	KikiSystemSignalKey = CStr(CDbl(kind)) & ":" & CStr(CDbl(controllerId)) & ":" & CStr(CDbl(number))
+	' Pack common addresses into a Long. Wider addresses keep the full
+	' unsigned range, including controller and device IDs above 2^31.
+	If CDbl(controllerId) < 128 And CDbl(number) < 16384 Then
+		KikiSystemSignalKey = CLng(kind) * 2097152 + CLng(controllerId) * 16384 + CLng(number)
+	Else
+		KikiSystemSignalKey = CStr(CDbl(kind)) & ":" & CStr(CDbl(controllerId)) & ":" & CStr(CDbl(number))
+	End If
 End Function
 
 Sub KikiAddSystemSignal(kind, controllerId, number, subName)
@@ -544,9 +550,12 @@ Sub KikiDispatchSystemSignals
 	events = Controller.SystemSignals
 	If IsEmpty(events) Then Exit Sub
 	For row = 0 To UBound(events, 1)
-		' Native rows already contain validated unsigned addresses as doubles.
-		' Keep the registration key without building and checking a Variant array per event.
-		key = CStr(events(row, 0)) & ":" & CStr(events(row, 1)) & ":" & CStr(events(row, 2))
+		' Native rows are validated doubles. Avoid allocating strings per light.
+		If events(row, 1) < 128 And events(row, 2) < 16384 Then
+			key = CLng(events(row, 0) * 2097152 + events(row, 1) * 16384 + events(row, 2))
+		Else
+			key = CStr(events(row, 0)) & ":" & CStr(events(row, 1)) & ":" & CStr(events(row, 2))
+		End If
 		If KikiSystemSignalRefs.Exists(key) Then
 			Set callback = KikiSystemSignalRefs(key)
 			' Preserve delivery order, repeated commands, units and event times.

@@ -130,6 +130,7 @@ public:
 	bool Running() const;
 	std::string FailureDetail() const;
 	bool SystemReady() const { return m_systemReady; }
+	void BeginPlayerFrame() { m_playerFrame.fetch_add(1, std::memory_order_relaxed); }
 	// Copies cached metadata under the lifecycle lock; never calls the module.
 	std::string SystemCatalog(const std::string& profile = {}) const;
 	std::string SystemCabinetSwitch(const std::string& profile, const std::string& role, std::string* name = nullptr) const;
@@ -151,11 +152,10 @@ public:
 	uint32_t InsertDisplayHeight() const { return m_insertHeight.load(); }
 
 	// Bus-facing getters: thread safe per the CTLPI contract.
-	DisplayFrame RenderFrame();
-	DisplayFrame ScoreViewFrame(ScoreViewBuffer& buffer)
+	DisplayFrame ScoreViewFrame()
 	{
 		std::lock_guard<std::mutex> lock(m_frameMutex);
-		return { m_frameId, buffer.Pixels(m_frameId, DisplayWidth(), DisplayHeight(), m_renderFrame) };
+		return { m_frameId, m_scoreView.Pixels(m_renderFrame) };
 	}
 	DisplayFrame DmdRenderFrame();
 	DisplayFrame DmdIdentifyFrame();
@@ -259,11 +259,16 @@ private:
 	std::atomic<bool> m_nativeFailed { false };
 	bool PumpNativeVideo();
 	bool PumpNativeAudio(struct NativeAudioState& state);
-	// Caller holds m_stateMutex. Preserve known off levels across Stop/Run.
+	// Native signal batches never hold up the switch mirror. Shutdown joins
+	// the pump before publishing off levels to the script.
+	std::mutex m_signalMutex;
 	void ResetNativeSignals();
 	void CompactSystemSignals();
 	std::atomic<bool> m_systemControls{false};
 	std::vector<kiki_host_signal> m_systemSignals;
+	std::atomic<uint64_t> m_playerFrame{0};
+	uint64_t m_lastRgbFrame = 0;
+	bool m_frameRgb = false, m_pendingEdges = false;
 	// Reuse the persistent level entry for the index of an undelivered
 	// colour. Draining advances the generation without rebuilding a map.
 	struct SystemLevel {
@@ -272,15 +277,16 @@ private:
 		size_t pending = 0;
 	};
 	SystemLevel* NativeLevel(const kiki_host_signal& signal);
-	// Controller zero owns the dense Spooky outputs. Map nodes keep stable
+	// Cache recent RGB addresses across boards. Map nodes keep stable
 	// addresses for the lifetime of the runtime, including across Stop.
-	std::array<SystemLevel*, 256> m_rgbIndex{};
+	std::array<SystemLevel*, 1024> m_rgbIndex{};
 	std::array<SystemLevel*, 24> m_coilIndex{};
 	uint64_t m_signalGeneration = 1;
 	size_t m_supersededRgb = 0;
 	std::map<std::tuple<uint32_t, uint32_t, uint32_t>, SystemLevel> m_systemLevels;
 	std::map<uint32_t, uint64_t> m_systemEventTimes;
 	std::array<kiki_host_frame, 2> m_nativeDisplays{};
+	uint32_t m_nativeDisplayCount = 2; // Fixed before the media worker starts.
 	std::array<uint64_t, 2> m_nativeSequences{};
 	std::array<std::vector<uint8_t>, 2> m_nativePixels;
 	bool RestartGuest();
@@ -337,6 +343,7 @@ private:
 	std::atomic<uint64_t> m_audioGeneration { 0 };
 
 	std::mutex m_frameMutex;
+	ScoreViewBuffer m_scoreView;
 	std::vector<uint8_t> m_renderFrame;
 	std::vector<uint8_t> m_stagingFrame;
 	unsigned int m_frameId = 0;

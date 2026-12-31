@@ -12,7 +12,6 @@
 
 #include <kiki/kiki_runtime.h>
 
-#include <array>
 #include <cstring>
 #include <format>
 #include <string>
@@ -38,7 +37,7 @@ PSC_ARRAY2(Kiki_ChangeArray, int32, 0, 0)
 PSC_ARRAY2(Kiki_CoilEventArray, double, 0, 0)
 PSC_ARRAY2(Kiki_SystemSignalArray, double, 0, 0)
 
-#define PSC_VAR_SET_Kiki_SystemSignalArray(variant, value) PSC_VAR_SET_array2(Kiki_SystemSignalArray, variant, value)
+#define PSC_VAR_SET_Kiki_SystemSignalArray(variant, value) (variant).vArray = (value)
 
 #define PSC_VAR_SET_Kiki_CoilEventArray(variant, value) PSC_VAR_SET_array2(Kiki_CoilEventArray, variant, value)
 #define PSC_VAR_Kiki_SwitchInputArray(variant) PSC_VAR_array1(int, variant)
@@ -164,22 +163,34 @@ public:
 		return rows;
 	}
 	std::vector<std::vector<int>> GetChangedGIStrings() { return ChangesToArray(Runtime().DrainChangedGI()); }
-	const std::vector<std::array<double, 9>>& GetSystemSignals()
+	ScriptArray* GetSystemSignals()
 	{
 		// Swap storage with the producer. Script conversion runs after
-		// releasing the cabinet state lock, with a separate buffer per caller.
+		// releasing the signal lock, with a separate buffer per caller.
 		thread_local std::vector<kiki_host_signal> signals;
 		if (!signals.capacity()) signals.reserve(512);
 		Runtime().DrainSystemSignals(signals);
-		// PSC_VAR_SET_array2 copies synchronously. Reuse one contiguous
-		// allocation across polls, including the nine fields of every row.
-		thread_local std::vector<std::array<double, 9>> rows;
-		rows.clear();
-		rows.reserve(signals.size());
-		for (const auto& signal : signals)
-			rows.push_back({ double(signal.kind), double(signal.controller), double(signal.number), double(signal.flags),
-				signal.level, signal.speed, signal.acceleration, signal.deceleration, double(signal.timestamp_us) });
-		return rows;
+		// VPX maps a null array to the declared empty SAFEARRAY. Most
+		// physics polls have no signals, so avoid a heap round trip there.
+		if (signals.empty()) return nullptr;
+
+		// Same layout and lifetime as PSC_VAR_SET_array2. Every row has
+		// nine fields, so write directly without zeroing or staging a copy.
+		constexpr unsigned columns = 9;
+		constexpr size_t header = sizeof(ScriptArray) + 2 * sizeof(unsigned int);
+		auto* storage = new uint8_t[header + signals.size() * columns * sizeof(double)];
+		auto* array = reinterpret_cast<ScriptArray*>(storage);
+		array->Release = [](ScriptArray* me) { delete[] reinterpret_cast<uint8_t*>(me); };
+		array->lengths[0] = static_cast<unsigned>(signals.size());
+		array->lengths[1] = columns;
+		auto* out = reinterpret_cast<uint8_t*>(&array->lengths[2]);
+		for (const auto& signal : signals) {
+			const double row[columns] = { double(signal.kind), double(signal.controller), double(signal.number), double(signal.flags),
+				signal.level, signal.speed, signal.acceleration, signal.deceleration, double(signal.timestamp_us) };
+			std::memcpy(out, row, sizeof(row));
+			out += sizeof(row);
+		}
+		return array;
 	}
 	bool MotionFeedback(int axis, double position, bool homeSensor)
 	{
