@@ -81,6 +81,9 @@ def assemble(build, sdk, destination, platform):
     player = "kiki-plugin"+ext
     stage = build/"stage"
     support = ROOT/"third-party/runtime-libs"/platform
+    if windows and preview:
+        # Local builds stage both notices alongside the verified ANGLE DLLs.
+        support = Path(plugin["KIKI_ANGLE_RUNTIME_DIR"])
     sdk_notices = sdk/"notices"
     for path in (sdk/runtime, build/player):
         if file_sha256(path) != file_sha256(stage/path.name) or identity.encode() not in path.read_bytes():
