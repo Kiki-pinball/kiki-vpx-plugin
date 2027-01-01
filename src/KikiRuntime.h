@@ -265,6 +265,9 @@ private:
 	void ResetNativeSignals();
 	void CompactSystemSignals();
 	std::atomic<bool> m_systemControls{false};
+	// Only a hint for the polling thread. The producer and consumer still
+	// publish and drain whole batches under m_signalMutex.
+	std::atomic<bool> m_signalsAvailable{false};
 	std::vector<kiki_host_signal> m_systemSignals;
 	std::atomic<uint64_t> m_playerFrame{0};
 	uint64_t m_lastRgbFrame = 0;
