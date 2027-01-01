@@ -1,4 +1,7 @@
 #include "game_library/GameInstallation.h"
+#include "game_library/RomSetNames.h"
+#include "KikiHost.h"
+#include <kiki/kiki_rom_profiles.h>
 #include "game_library/RomSetArchive.h"
 
 #include <array>
@@ -240,7 +243,41 @@ int main()
     std::error_code operationError;
     fs::create_directories(fixture, operationError);
 
-    const fs::path set = writeSet(fixture, "dpool_116h.zip", selfContainedSet());
+    // Give the game a misleading prefix and a version between two profiles.
+    // No index, hash, or published filename is needed to resolve this ZIP.
+    std::string game(1024, '\0');
+    game.replace(0, 6, "\x7f" "ELF\x01\x01");
+    game[18] = 40;
+    game[32] = 64;
+    game[46] = 40;
+    game[48] = 3;
+    game[50] = 1;
+    game[104 + 16] = 200;
+    game[104 + 20] = 16;
+    game.replace(201, 7, ".rodata");
+    game[144] = 1;
+    game[144 + 16] = 240;
+    game[144 + 20] = 64;
+    game.replace(241, 12, "king_kong_le");
+    const auto mod = writeSet(fixture, "bm66_102h_music.zip", {{"game", game}});
+    const auto resolve = [&] {
+        const auto bytes = mod.u8string();
+        const auto selected = Kiki::ResolvedProfile::ForRom({bytes.begin(), bytes.end()}, "");
+        return selected ? std::string(selected->get().profile_id) : std::string{};
+    };
+    using kiki::spike2::RomAssociation;
+    check(resolve() == "KING_KONG_LE/1.03.0" &&
+          RomAssociation(mod).detected == "KING_KONG_LE/1.03.0",
+          "use the embedded game and nearest revision, then remember the choice");
+    check(RomAssociation(mod).choose("KING_KONG_LE/0.97.0") &&
+          resolve() == "KING_KONG_LE/0.97.0" &&
+          kiki::game_library::romSetProfile(mod) == "KING_KONG_LE/1.03.0",
+          "an override changes execution but keeps the original installation");
+    check(RomAssociation(mod).choose("MISSING/1.00.0") &&
+          resolve() == "KING_KONG_LE/1.03.0", "ignore an unavailable override");
+    check(RomAssociation(mod).choose("") && RomAssociation(mod).detected.empty() &&
+          resolve() == "KING_KONG_LE/1.03.0", "automatic re-identifies the ZIP");
+    const auto set = writeSet(fixture, "dpool_116h.zip", selfContainedSet());
     check(kiki::game_library::isRomSetFile(set),
           "a set is recognised by its leading ZIP local header");
     check(!kiki::game_library::isRomSetFile(fixture) &&

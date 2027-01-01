@@ -495,6 +495,11 @@ KIKI_HOST_API int32_t KIKI_HOST_CALL kiki_host_get_identity(kiki_host_identity* 
 	return KIKI_HOST_OK;
 }
 
+KIKI_HOST_API int32_t KIKI_HOST_CALL kiki_host_spike_resolve_rom(const char*, const char*, kiki_host_profile*)
+{
+	return KIKI_HOST_NOT_FOUND;
+}
+
 KIKI_HOST_API int32_t KIKI_HOST_CALL kiki_host_find_profile(const char*, const char* profile_id, kiki_host_profile* result)
 {
 	if (!profile_id || std::strcmp(profile_id, "FIXTURE/1.0.0"))

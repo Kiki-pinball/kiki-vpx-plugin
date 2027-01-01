@@ -99,22 +99,21 @@ For profiles that support ROM sets, the plugin checks the following paths
 in order. It uses the first match and reports a broken installation instead
 of silently switching to another copy.
 
-1. The built-in set name for this exact version, when available, such as
-   `images/dpool_116h.zip` for `DEADPOOL_LE/1.16.0`.
-2. The installation ID plus `.zip`, for example `images/deadpool_le-1.16.0.zip`.
-3. The extracted folder named for the installation ID.
-4. The extracted folder named for the internal game directory and exact
+1. The installation ID plus `.zip`, for example `images/deadpool_le-1.16.0.zip`.
+2. The extracted folder named for the installation ID.
+3. The extracted folder named for the internal game directory and exact
    version. For instance, `BATMAN_66/1.14.0` accepts `images/batman-1.14.0/`
    when `images/batman_66-1.14.0/` is absent.
-5. For SPIKE 2, a matching modified set or a nearby version when the
-   requested installation is absent. Specify the set name when several
-   files are equally likely.
+4. For SPIKE 2, another ZIP for the same cabinet, identified from the
+   game inside. Kiki uses the closest revision. Specify the filename
+   when several files are equally likely.
 
 Keep compact VPMU SPIKE 2 sets zipped. A stored, unencrypted archive has
 `game` and assets at the top level, system libraries in `root/` and the
 kernel in `boot/zImage`. Kiki supplies the media and graphics interfaces.
 Full Kiki ZIPs and extracted installations still work. Gadget can prepare
-a compact set from a raw card.
+a compact set from a raw card. If Kiki picks the wrong profile, [change the
+ROM association](docs/installed-systems.md#change-the-rom-profile) for that ZIP.
 
 Saves follow the installation ID, for example `states/deadpool_le-1.16.0/`.
 Let Kiki create the save directory on first launch.

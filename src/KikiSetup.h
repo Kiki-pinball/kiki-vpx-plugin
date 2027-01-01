@@ -37,7 +37,7 @@ std::string FindSpike2Set(const std::filesystem::path& tableDirectory,
  * <table>/kiki/{root,state} layout remains authoritative while root exists;
  * otherwise the versioned library layout is selected. Explicit paths override
  * either layout, and ImagesPath/StatesPath explicitly opt into the library.
- * When supported, try <set>.zip then <installation-id>.zip in ImagesPath.
+ * When supported, try <installation-id>.zip in ImagesPath first.
  * A compact or full ZIP supplies both the game and its sysroot. A missing
  * canonical image may use <game_dir_name>-<game_version> from the profile.
  * State and Controller identity remain canonical.

@@ -3,6 +3,7 @@
 #include "game_library/GameInstallation.h"
 #include "game_library/RomSetArchive.h"
 #include "game_library/RomSetNames.h"
+#include <kiki/kiki_rom_profiles.h>
 
 #include <cstring>
 #include <exception>
@@ -208,31 +209,19 @@ bool ResolveRomSet(const AssetPathSettings& settings, const fs::path& image,
 		*gameId = info->game_dir_name_utf8;
 		return true;
 	}
-	// Preserve existing set names. Every profile also has a public name
-	// derived from its installation ID, including titles without a set stem.
-	std::string set;
-	fs::path named;
-	if (kiki::game_library::romSetNameForGame(
-	        info->game_dir_name_utf8, info->game_version_utf8, &set))
-		named = image.parent_path() / PathFromUtf8((set + ".zip").c_str());
 	fs::path canonical = image;
 	canonical += ".zip";
-	for (const auto& candidate : {named, canonical}) {
-		if (candidate.empty())
-			continue;
-		std::error_code ec;
-		const auto status = fs::symlink_status(candidate, ec);
-		if (status.type() == fs::file_type::not_found &&
-		    (!ec || ec == std::errc::no_such_file_or_directory))
-			continue;
-		if (ec || !kiki::game_library::isRomSetFile(candidate)) {
-			if (error) *error = "Kiki cannot read the selected ROM set: " + PathToUtf8(candidate);
-			return false;
-		}
-		*archive = candidate;
-		*gameId = info->game_dir_name_utf8;
-		break;
+	std::error_code ec;
+	const auto status = fs::symlink_status(canonical, ec);
+	if (status.type() == fs::file_type::not_found &&
+	    (!ec || ec == std::errc::no_such_file_or_directory))
+		return true;
+	if (ec || !kiki::game_library::isRomSetFile(canonical)) {
+		if (error) *error = "Kiki cannot read the selected ROM set: " + PathToUtf8(canonical);
+		return false;
 	}
+	*archive = canonical;
+	*gameId = info->game_dir_name_utf8;
 	return true;
 }
 
@@ -374,39 +363,7 @@ std::string FindSpike2Set(const fs::path& tableDirectory, const char* imagesRoot
 	std::error_code ec;
 	if (lower(PathToUtf8(root.extension())) == ".zip" && fs::is_regular_file(root, ec))
 		return PathToUtf8(root);
-	const auto wanted = baseName(gameName);
-	const auto slash = profile.find('/');
-	auto title = lower(profile.substr(0, slash));
-	auto version = slash == std::string::npos ? 0 : versionNumber(profile.substr(slash + 1));
-	SetName requested;
-	if (title.empty() && parseRomName(wanted, &requested)) {
-		title = requested.profileGame;
-		version = versionNumber(requested.version);
-	}
-	fs::path best;
-	unsigned distance = ~0u;
-	bool ambiguous = false;
-	for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
-		const auto& file = it->path();
-		if (lower(PathToUtf8(file.extension())) != ".zip" || !it->is_regular_file(ec)) continue;
-		const auto stem = lower(PathToUtf8(file.stem()));
-		if (!wanted.empty() && stem == wanted) return PathToUtf8(file);
-		SetName parsed;
-		const bool named = parseRomName(stem, &parsed);
-		if (!title.empty() && named && title != parsed.profileGame && title != parsed.gameDirectory)
-			continue;
-		// Without a title, do not choose between several unrelated games.
-		const auto candidate = named && !title.empty() ? versionNumber(parsed.version) : 0;
-		const auto diff = candidate ? (version > candidate ? version - candidate : candidate - version) : ~0u;
-		if (best.empty() || diff < distance) {
-			best = file;
-			distance = diff;
-			ambiguous = false;
-		} else if (diff == distance) {
-			ambiguous = true;
-		}
-	}
-	return ambiguous ? std::string{} : PathToUtf8(best);
+	return PathToUtf8(findRomSet(root, gameName, profile, kiki::game_library::romSetProfile));
 }
 
 bool ResolveKikiAssetPaths(

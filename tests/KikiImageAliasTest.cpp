@@ -1,6 +1,7 @@
 #include "KikiHost.h"
 // license:GPLv3+
 #include "KikiRomEdition.h"
+#include <kiki/kiki_rom_profiles.h>
 #include "KikiSetup.h"
 #include "game_library/GameInstallation.h"
 #ifdef KIKI_TEST_ADDITIONAL_PROFILES
@@ -220,11 +221,11 @@ int main()
 		std::ofstream(setImages / "dpool_116h.zip", std::ios::binary) << "PK\x03\x04";
 		std::ofstream(setImages / "deadpool_le-1.16.0.zip", std::ios::binary) << "PK\x03\x04";
 		Check(Kiki::ResolveKikiAssetPaths(setTable, setSettings, &paths, &error) &&
-			Path(paths.game) == setImages / "dpool_116h.zip" &&
-			Path(paths.sysroot) == setImages / "dpool_116h.zip" &&
+			Path(paths.game) == setImages / "deadpool_le-1.16.0.zip" &&
+			Path(paths.sysroot) == setImages / "deadpool_le-1.16.0.zip" &&
 			Path(paths.state) == setTable / "kiki" / "states" / "deadpool_le-1.16.0" &&
 			paths.discoveredGameId == "deadpool_le" && paths.installationId == "deadpool_le-1.16.0",
-			"the established set name wins over a profile ZIP and keeps canonical state");
+			"the profile ZIP takes precedence and keeps canonical state");
 		auto explicitSet = setSettings;
 		explicitSet.game = "kiki/images/dpool_116h.zip";
 		Check(Kiki::ResolveKikiAssetPaths(setTable, explicitSet, &paths, &error) &&
@@ -241,18 +242,20 @@ int main()
 			"skip ZIPs when the selected runtime only supports directories");
 		Game(setImages / "deadpool_le-1.16.0", "deadpool_le");
 		Check(Kiki::ResolveKikiAssetPaths(setTable, setSettings, &paths, &error) &&
-			Path(paths.sysroot) == setImages / "dpool_116h.zip",
+			Path(paths.sysroot) == setImages / "deadpool_le-1.16.0.zip",
 			"a converted ROM set takes precedence while the extracted original is retained");
 		fs::remove_all(setImages / "deadpool_le-1.16.0");
 		fs::remove(setImages / "dpool_116h.zip");
 		fs::remove(setImages / "deadpool_le-1.16.0.zip");
 		std::ofstream(setImages / "dpool_115h.zip", std::ios::binary) << "PK\x03\x04";
+		kiki::spike2::RomAssociation(setImages / "dpool_115h.zip").remember("DEADPOOL_LE/1.16.0");
 		Check(Kiki::ResolveKikiAssetPaths(setTable, setSettings, &paths, &error) &&
 			Path(paths.game) == setImages / "dpool_115h.zip" && paths.sysroot == paths.game,
 			"select a nearby release of the same model");
 		fs::remove(setImages / "dpool_115h.zip");
 		const auto edition = setImages / "dpool_117h_music.zip";
 		std::ofstream(edition, std::ios::binary) << "PK\x03\x04";
+		kiki::spike2::RomAssociation(edition).remember("DEADPOOL_LE/1.16.0");
 		Check(Path(Kiki::FindSpike2Set(setTable, nullptr, "", "")) == edition &&
 			Path(Kiki::FindSpike2Set(setTable, nullptr, "dpool_117h_music", "")) == edition,
 			"find a modified set without requiring ProfileId");
@@ -261,9 +264,10 @@ int main()
 			"allow a single modified release without a stock ZIP");
 		const auto inferred = Kiki::ResolvedProfile::ForRom(paths.game, "");
 		Check(inferred && std::string_view(inferred->get().game_id) == "DEADPOOL_LE",
-			"select the runtime profile from a modified set name");
+			"reuse the profile for a modified set");
 		const auto other = setImages / "bm66_114h.zip";
 		std::ofstream(other, std::ios::binary) << "PK\x03\x04";
+		kiki::spike2::RomAssociation(other).remember("BATMAN_66/1.14.0");
 		Check(Kiki::FindSpike2Set(setTable, nullptr, "", "").empty() &&
 			Path(Kiki::FindSpike2Set(setTable, nullptr, "bm66_114h", "")) == other,
 			"GameName selects the intended set in a shared folder");

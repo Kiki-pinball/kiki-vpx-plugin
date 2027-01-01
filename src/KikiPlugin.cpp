@@ -28,6 +28,7 @@
 #include "KikiRuntime.h"
 #include "KikiSetup.h"
 #include "KikiRomEdition.h"
+#include <kiki/kiki_rom_profiles.h>
 #include "game_library/GameInstallation.h"
 #include "KikiTopper.h"
 #include "KikiVersion.h"
@@ -287,9 +288,14 @@ bool ResolveAssetPaths(KikiRuntimeConfig& config, const std::string& gameName,
 	auto saveProfile = installed.empty() ? config.profileId : installed;
 	if (!kiki::game_library::installationIdFromProfileId(saveProfile.c_str(), &installation, nullptr)) {
 		saveProfile = profile.profile_id;
-		kiki::spike2::SetName set;
-		if (kiki::spike2::parseRomName(kiki::spike2::baseName(edition), &set))
-			saveProfile = saveProfile.substr(0, saveProfile.find('/') + 1) + set.version;
+		// A manual execution override does not change the original save ID.
+		const kiki::spike2::RomAssociation association(std::filesystem::u8path(edition));
+		if (!association.selected.empty() && !association.detected.empty() &&
+		    CompiledProfile(association.detected, "spike2"))
+			saveProfile = association.detected;
+		const auto version = kiki::spike2::versionHint(kiki::spike2::baseName(edition));
+		if (!version.empty())
+			saveProfile = saveProfile.substr(0, saveProfile.find('/') + 1) + version;
 	}
 	settings.profileId = saveProfile.c_str();
 	if (!edition.empty())
