@@ -257,7 +257,7 @@ private:
 	bool m_nativeV1 = false; // Written at startup and stop while holding the state lock.
 	std::mutex m_nativeDeviceMutex;
 	std::atomic<bool> m_nativeFailed { false };
-	bool PumpNativeVideo();
+	bool PumpNativeVideo(struct NativeVideoState& state);
 	bool PumpNativeAudio(struct NativeAudioState& state);
 	// Native signal batches never hold up the switch mirror. Shutdown joins
 	// the pump before publishing off levels to the script.
@@ -265,13 +265,14 @@ private:
 	void ResetNativeSignals();
 	void CompactSystemSignals();
 	std::atomic<bool> m_systemControls{false};
-	// Only a hint for the polling thread. The producer and consumer still
-	// publish and drain whole batches under m_signalMutex.
-	std::atomic<bool> m_signalsAvailable{false};
+	// Physics can skip the signal lock until this frame. Zero means
+	// immediate delivery, UINT64_MAX means both queues are empty.
+	std::atomic<uint64_t> m_nextSignalFrame{UINT64_MAX};
 	std::vector<kiki_host_signal> m_systemSignals;
 	std::atomic<uint64_t> m_playerFrame{0};
 	uint64_t m_lastRgbFrame = 0;
-	bool m_frameRgb = false, m_pendingEdges = false;
+	bool m_frameRgb = false;
+	std::vector<kiki_host_signal> m_frameEdges;
 	// Reuse the persistent level entry for the index of an undelivered
 	// colour. Draining advances the generation without rebuilding a map.
 	struct SystemLevel {
