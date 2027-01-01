@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstdint>
 #include <filesystem>
 #include <string>
 
@@ -26,28 +25,10 @@ bool resolveInstallationPaths(const std::filesystem::path &imagesRoot,
                               std::string *error);
 
 /* Normalize an installation and reject image/state overlap without changing
- * either path. Hosts must call this before acquiring a state lease. */
+ * either path. */
 bool validateInstallationPaths(const InstallationPaths &paths,
                                InstallationPaths *normalized,
                                std::string *error);
-
-class StateLease {
-public:
-    StateLease() = default;
-    ~StateLease();
-
-    StateLease(const StateLease &) = delete;
-    StateLease &operator=(const StateLease &) = delete;
-    StateLease(StateLease &&other) noexcept;
-    StateLease &operator=(StateLease &&other) noexcept;
-
-    bool acquire(const std::filesystem::path &statePath, std::string *error);
-    void release();
-    bool held() const { return nativeHandle_ != -1; }
-
-private:
-    std::intptr_t nativeHandle_ = -1;
-};
 
 enum class ExistingStatePolicy {
     RequireIdentity,
@@ -57,8 +38,7 @@ enum class ExistingStatePolicy {
 /* Seed a new state atomically from the image's mutable namespaces: the
  * directories of an extracted Stern root, or the root/<namespace> members of
  * a self-contained SPIKE 2 or 3 ROM set (RomSetArchive.h). Existing
- * complete state is never reseeded, so guest deletions remain deleted. The
- * caller must hold StateLease for the entire preparation and runtime lifetime.
+ * complete state is never reseeded, so guest deletions remain deleted.
  * Unmarked existing state is rejected unless the host has obtained explicit
  * user consent and selects AdoptUnmarked. */
 bool initializeStateOnce(const InstallationPaths &paths,

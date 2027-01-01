@@ -13,7 +13,6 @@ namespace {
 namespace fs = std::filesystem;
 using kiki::game_library::InstallationPaths;
 using kiki::game_library::ExistingStatePolicy;
-using kiki::game_library::StateLease;
 
 int failures;
 
@@ -86,15 +85,12 @@ int main()
     similarlyNamedState += ".kiki-initializing";
     fs::create_directories(similarlyNamedState, operationError);
     std::ofstream(similarlyNamedState / "owned", std::ios::binary) << "keep";
-    StateLease incompleteLease;
-    check(incompleteLease.acquire(incomplete.state, &error) &&
-              !kiki::game_library::initializeStateOnce(
+    check(!kiki::game_library::initializeStateOnce(
                   incomplete, ExistingStatePolicy::RequireIdentity, &error) &&
               !fs::exists(incomplete.state) &&
               !hasStagingDirectory(incomplete.state) &&
               readFile(similarlyNamedState / "owned") == "keep",
           "failed initialization publishes no partial state");
-    incompleteLease.release();
 
     check(kiki::game_library::resolveInstallationPaths(
               images, states, "GODZILLA_LE/1.15.0", &paths, &error),
@@ -118,16 +114,11 @@ int main()
                   std::ios::binary)
         << "\x7f\x01\x7e factory eeprom bytes";
 
-    StateLease firstLease;
-    StateLease secondLease;
-    StateLease invalidLease;
-    check(!invalidLease.acquire({}, &error),
-          "an empty state path cannot lease the working directory");
-    check(firstLease.acquire(paths.state, &error),
-          "the first writer acquires the installation state lease");
-    check(!secondLease.acquire(paths.state, &error) &&
-              error.find("already in use") != std::string::npos,
-          "a second writer is rejected before state preparation");
+    InstallationPaths emptyState = paths;
+    emptyState.state.clear();
+    check(!kiki::game_library::initializeStateOnce(
+              emptyState, ExistingStatePolicy::RequireIdentity, &error),
+          "an empty state path cannot initialize the working directory");
 
     InstallationPaths overlapWithSideEffects = paths;
     overlapWithSideEffects.state = paths.image / "data" / "new-state";
@@ -138,14 +129,14 @@ int main()
               overlapWithSideEffects, &normalized, &error) &&
               !fs::exists(overlapWithSideEffects.state) &&
               !fs::exists(overlapLock),
-          "overlap validation changes neither image nor state before leasing");
+          "overlap validation changes neither image nor state");
 
     const fs::path normalizedState =
         fs::weakly_canonical(fs::absolute(paths.state));
-    fs::path staleStaging = paths.state;
-    staleStaging += ".kiki-initializing-owned";
-    fs::create_directories(staleStaging / "data", operationError);
-    std::ofstream(staleStaging / ".kiki-staging-owner-v1", std::ios::binary)
+    fs::path otherStaging = paths.state;
+    otherStaging += ".kiki-initializing-owned";
+    fs::create_directories(otherStaging / "data", operationError);
+    std::ofstream(otherStaging / ".kiki-staging-owner-v1", std::ios::binary)
         << "format=1\ninstallation_id=" << paths.id
         << "\ntarget_state=" << pathUtf8(normalizedState) << "\n";
     fs::path foreignStaging = paths.state;
@@ -158,9 +149,10 @@ int main()
               readFile(paths.state / "data" / "factory.dat") ==
                   "factory-default" &&
               fs::is_directory(paths.state / "var" / "tmp") &&
-              !fs::exists(staleStaging) && fs::exists(foreignStaging) &&
+              fs::exists(otherStaging / "data") && fs::exists(foreignStaging) &&
+              !fs::exists(fs::path(paths.state).concat(".kiki.lock")) &&
               !fs::exists(paths.state / ".kiki-staging-owner-v1"),
-          "new state reclaims only verified interrupted initialization trees");
+          "new state leaves concurrent staging directories alone and creates no lock");
     check(readFile(paths.state / "data" / "nv" / "testgame" / "EEPROM" /
                    "eeprom_57.bin") == "\x7f\x01\x7e factory eeprom bytes",
           "an image-shipped factory EEPROM dump reaches fresh state intact");
@@ -181,11 +173,6 @@ int main()
               overlapping, ExistingStatePolicy::RequireIdentity, &error),
           "image and writable state paths cannot overlap");
 
-    firstLease.release();
-    check(secondLease.acquire(paths.state, &error),
-          "the state lease is reusable after the owner releases it");
-    secondLease.release();
-
     InstallationPaths mismatched = paths;
     mismatched.id = "godzilla_le-1.14.0";
     check(!kiki::game_library::initializeStateOnce(
@@ -199,9 +186,6 @@ int main()
         fs::create_directories(legacy.state / relative, operationError);
     std::ofstream(legacy.state / "data" / "adjustments", std::ios::binary)
         << "preserve-me";
-    StateLease legacyLease;
-    check(legacyLease.acquire(legacy.state, &error),
-          "complete legacy state can be leased for identity validation");
     check(!kiki::game_library::initializeStateOnce(
               legacy, ExistingStatePolicy::RequireIdentity, &error) &&
               error.find("explicit one-time adoption") != std::string::npos,
@@ -210,15 +194,11 @@ int main()
               legacy, ExistingStatePolicy::AdoptUnmarked, &error) &&
               readFile(legacy.state / "data" / "adjustments") == "preserve-me",
           "complete legacy state is adopted without copying image defaults");
-    legacyLease.release();
 
     InstallationPaths unicode = paths;
     const fs::path unicodeName(u8"state-\u03a9");
     unicode.state = fixture / unicodeName;
-    StateLease unicodeLease;
-    const bool unicodeLeased = unicodeLease.acquire(unicode.state, &error);
-    const bool unicodeInitialized = unicodeLeased &&
-        kiki::game_library::initializeStateOnce(
+    const bool unicodeInitialized = kiki::game_library::initializeStateOnce(
             unicode, ExistingStatePolicy::RequireIdentity, &error);
     if (!unicodeInitialized)
         std::printf("  non-ASCII state error: %s\n", error.c_str());
@@ -235,14 +215,13 @@ int main()
               fs::is_directory(unicode.state / "var" / "tmp") &&
               !fs::exists(unicode.state / ".kiki-staging-owner-v1") &&
               !hasStagingDirectory(unicode.state),
-          "non-ASCII state names remain lossless during setup and leasing");
+          "non-ASCII state names remain lossless during setup");
     fs::remove(unicode.state / "data" / "factory.dat", operationError);
     check(unicodeInitialized &&
               kiki::game_library::initializeStateOnce(
                   unicode, ExistingStatePolicy::RequireIdentity, &error) &&
               !fs::exists(unicode.state / "data" / "factory.dat"),
           "non-ASCII state is reused on restart instead of being republished");
-    unicodeLease.release();
 
     fs::remove_all(fixture, operationError);
     std::printf("\n%s\n", failures == 0

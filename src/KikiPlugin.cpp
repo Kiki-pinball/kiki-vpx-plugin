@@ -31,7 +31,6 @@
 #include "KikiTopper.h"
 #include "KikiVersion.h"
 #include "KikiScoreEligibility.h"
-#include "KikiSaveProtection.h"
 #include "KikiSettingsUI.h"
 #include "KikiHost.h"
 #include "KikiJson.h"
@@ -266,10 +265,8 @@ bool ResolveAssetPaths(KikiRuntimeConfig& config, const kiki_host_profile& profi
 	settings.statesRoot = statesPathProp_Val;
 	settings.profileId = config.profileId.c_str();
 	const auto edition = SelectedRomEdition(tableFile, config.profileId);
-	if (!edition.rom.empty()) {
-		settings.game = settings.sysroot = edition.rom.c_str();
-		settings.state = edition.state.c_str();
-	}
+	if (!edition.empty())
+		settings.game = settings.sysroot = edition.c_str();
 	auto inventory = HostRecord<kiki_host_inventory>();
     if (kiki_host_get_inventory(profile.index, &inventory)) {
         if (error) *error = "Kiki machine inventory unavailable";
@@ -385,14 +382,13 @@ bool BuildRuntimeConfig(KikiRuntimeConfig& config, std::optional<ResolvedProfile
     const kiki_host_profile* profile = &resolved->get();
     config.systemId = profile->system_id;
     const bool scoreEligible = ScoreEligibleLaunch();
-    const bool protectEditorSaves = EditorSaveProtectionRequested(scoreEligible);
     if (UsesPreparedGame(*profile)) {
         VPXTableInfo info{};
         if (vpxApi) vpxApi->GetTableInfo(&info);
         try {
             const auto table = info.path ? PluginStrings::PathFromNative(info.path) : std::filesystem::path{};
-            if (!SelectPreparedLaunch(protectEditorSaves, *profile, table, imagesPathProp_Val,
-                                      statesPathProp_Val, config, error))
+            if (!SelectPreparedGame(*profile, table, imagesPathProp_Val,
+                                    statesPathProp_Val, config, error))
                 return false;
             SetControllerInstallationId(config.installationId);
             return true;
@@ -416,7 +412,6 @@ bool BuildRuntimeConfig(KikiRuntimeConfig& config, std::optional<ResolvedProfile
 	}
 	config.icOnline = icOnlineProp_Val != 0;
 	config.recordScores = scoreEligible;
-	config.protectEditorSaves = protectEditorSaves;
 	config.coilMinPulseMs = coilMinPulseProp_Val;
 	return true;
 }
@@ -1104,10 +1099,9 @@ MSGPI_EXPORT void MSGPIAPI KikiPluginUnload()
 
 #if defined(_WIN32)
 // Presence-only capability marker, inspected without loading DLL dependencies.
-extern "C" __declspec(dllexport) void KikiScorePolicyV1() {}
 extern "C" __declspec(dllexport) void KikiRomSetsV1() {}
 extern "C" __declspec(dllexport) void KikiRomSetsV2() {}
-extern "C" __declspec(dllexport) void KikiRomEditionV1() {}
+extern "C" __declspec(dllexport) void KikiSelectedRomV1() {}
 // Archives named by the exact installation ID work without a title catalog.
 extern "C" __declspec(dllexport) void KikiProfileZipV1() {}
 #endif

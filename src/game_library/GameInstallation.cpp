@@ -2,7 +2,6 @@
 
 #include "game_library/RomSetArchive.h"
 
-#include <cerrno>
 #include <exception>
 #include <fstream>
 #include <iterator>
@@ -13,10 +12,6 @@
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#else
-#include <fcntl.h>
-#include <sys/file.h>
-#include <unistd.h>
 #endif
 
 namespace kiki::game_library {
@@ -25,7 +20,6 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr const char *kStateMarker = ".kiki-state-v1";
-constexpr const char *kStagingMarker = ".kiki-staging-owner-v1";
 constexpr const char *kMutableNamespaces[] = {
     "data", "connectivity", "tmp", "var/tmp",
 };
@@ -210,85 +204,6 @@ std::string pathUtf8(const fs::path &path)
     return std::string(encoded.begin(), encoded.end());
 }
 
-std::string stagingMarkerContents(const InstallationPaths &paths)
-{
-    return "format=1\ninstallation_id=" + paths.id +
-           "\ntarget_state=" + pathUtf8(paths.state) + "\n";
-}
-
-bool isRealDirectory(const fs::path &path)
-{
-    std::error_code statusError;
-    const fs::file_status status = fs::symlink_status(path, statusError);
-    if (statusError || !fs::is_directory(status) || fs::is_symlink(status))
-        return false;
-#if defined(_WIN32)
-    const DWORD attributes = GetFileAttributesW(path.c_str());
-    return attributes != INVALID_FILE_ATTRIBUTES &&
-           (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
-           (attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
-#else
-    return true;
-#endif
-}
-
-bool hasExactContents(const fs::path &path, const std::string &expected)
-{
-    std::ifstream input(path, std::ios::binary);
-    const std::string contents((std::istreambuf_iterator<char>(input)),
-                               std::istreambuf_iterator<char>());
-    return input.is_open() && !input.bad() && contents == expected;
-}
-
-bool reclaimOwnedStagingDirectories(const InstallationPaths &paths,
-                                    std::string *error)
-{
-    fs::path prefixPath = paths.state.filename();
-    prefixPath += fs::path(".kiki-initializing-");
-    const fs::path::string_type prefix = prefixPath.native();
-    std::error_code iteratorError;
-    fs::directory_iterator entry(paths.state.parent_path(), iteratorError);
-    const fs::directory_iterator end;
-    while (!iteratorError && entry != end) {
-        const fs::path candidate = entry->path();
-        const fs::path::string_type name = candidate.filename().native();
-        if (name.starts_with(prefix) && isRealDirectory(candidate) &&
-            hasExactContents(
-                candidate / kStagingMarker, stagingMarkerContents(paths))) {
-            std::error_code removeError;
-            fs::remove_all(candidate, removeError);
-            if (removeError) {
-                if (error)
-                    *error = "Kiki could not reclaim an interrupted state "
-                             "initialization";
-                return false;
-            }
-        }
-        entry.increment(iteratorError);
-    }
-    if (iteratorError) {
-        if (error)
-            *error = "Kiki could not inspect interrupted state initializations";
-        return false;
-    }
-    return true;
-}
-
-bool writeStagingMarker(const InstallationPaths &paths,
-                        const fs::path &staging, std::string *error)
-{
-    std::ofstream output(staging / kStagingMarker,
-                         std::ios::binary | std::ios::trunc);
-    output << stagingMarkerContents(paths);
-    output.flush();
-    if (!output) {
-        if (error)
-            *error = "Kiki could not identify the temporary state directory";
-        return false;
-    }
-    return true;
-}
-
 bool createUniqueStagingDirectory(const InstallationPaths &paths,
                                   fs::path *staging,
                                   std::string *error)
@@ -300,11 +215,6 @@ bool createUniqueStagingDirectory(const InstallationPaths &paths,
         const fs::path candidate = pathWithSuffix(paths.state, suffix);
         std::error_code createError;
         if (fs::create_directory(candidate, createError)) {
-            if (!writeStagingMarker(paths, candidate, error)) {
-                std::error_code removeError;
-                fs::remove_all(candidate, removeError);
-                return false;
-            }
             *staging = candidate;
             return true;
         }
@@ -353,8 +263,8 @@ bool initializeNewState(const InstallationPaths &paths, std::string *error)
         return false;
     }
 
-    if (!reclaimOwnedStagingDirectories(paths, error))
-        return false;
+    // Another launch can be preparing the same save. Only clean up our
+    // own temporary directory, never a sibling's in-progress copy.
     fs::path staging;
     if (!createUniqueStagingDirectory(paths, &staging, error))
         return false;
@@ -403,18 +313,17 @@ bool initializeNewState(const InstallationPaths &paths, std::string *error)
     fs::rename(staging, paths.state, operationError);
 #endif
     if (operationError) {
+        // A concurrent first launch may already have published a complete save.
+        std::error_code checkError;
+        if (fs::is_directory(paths.state, checkError)) {
+            fail();
+            return validateExistingState(paths, ExistingStatePolicy::RequireIdentity, error);
+        }
         if (error)
             *error = "Kiki could not atomically publish initialized state";
         return fail();
     }
-    std::error_code markerError;
-    fs::remove(paths.state / kStagingMarker, markerError);
     return true;
-}
-
-fs::path leasePath(const fs::path &statePath)
-{
-    return pathWithSuffix(statePath, ".kiki.lock");
 }
 
 bool isPathWithin(const fs::path &path, const fs::path &parent)
@@ -542,105 +451,6 @@ bool validateInstallationPaths(const InstallationPaths &paths,
             *error = "Kiki could not represent the installation paths";
         return false;
     }
-}
-
-StateLease::~StateLease()
-{
-    release();
-}
-
-StateLease::StateLease(StateLease &&other) noexcept
-    : nativeHandle_(std::exchange(other.nativeHandle_, -1))
-{
-}
-
-StateLease &StateLease::operator=(StateLease &&other) noexcept
-{
-    if (this != &other) {
-        release();
-        nativeHandle_ = std::exchange(other.nativeHandle_, -1);
-    }
-    return *this;
-}
-
-bool StateLease::acquire(const fs::path &statePath, std::string *error)
-{
-    release();
-    if (error)
-        error->clear();
-    if (statePath.empty()) {
-        if (error)
-            *error = "Kiki state path must name a directory";
-        return false;
-    }
-    fs::path normalizedState;
-    try {
-        normalizedState = fs::weakly_canonical(fs::absolute(statePath));
-    } catch (const std::exception &) {
-        if (error)
-            *error = "Kiki could not represent the state lease path";
-        return false;
-    }
-    if (normalizedState.empty() || normalizedState.filename().empty()) {
-        if (error)
-            *error = "Kiki state path must name a directory";
-        return false;
-    }
-    std::error_code createError;
-    fs::create_directories(normalizedState.parent_path(), createError);
-    if (createError) {
-        if (error)
-            *error = "Kiki could not create the state parent directory";
-        return false;
-    }
-    const fs::path lock = leasePath(normalizedState);
-
-#if defined(_WIN32)
-    HANDLE handle = CreateFileW(lock.c_str(), GENERIC_READ | GENERIC_WRITE, 0,
-                                nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL,
-                                nullptr);
-    if (handle == INVALID_HANDLE_VALUE) {
-        if (error)
-            *error = GetLastError() == ERROR_SHARING_VIOLATION
-                         ? "Kiki state is already in use"
-                         : "Kiki could not acquire the state lease";
-        return false;
-    }
-    nativeHandle_ = reinterpret_cast<std::intptr_t>(handle);
-#else
-    const int descriptor =
-        open(lock.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-    if (descriptor < 0) {
-        if (error)
-            *error = "Kiki could not open the state lease";
-        return false;
-    }
-    if (flock(descriptor, LOCK_EX | LOCK_NB) != 0) {
-        const int lockError = errno;
-        close(descriptor);
-        if (error)
-            *error = (lockError == EWOULDBLOCK || lockError == EAGAIN)
-                         ? "Kiki state is already in use"
-                         : "Kiki could not acquire the state lease";
-        return false;
-    }
-    nativeHandle_ = descriptor;
-#endif
-    return true;
-}
-
-void StateLease::release()
-{
-    if (!held())
-        return;
-#if defined(_WIN32)
-    CloseHandle(reinterpret_cast<HANDLE>(nativeHandle_));
-#else
-    const int descriptor = static_cast<int>(nativeHandle_);
-    flock(descriptor, LOCK_UN);
-    close(descriptor);
-#endif
-    nativeHandle_ = -1;
 }
 
 bool initializeStateOnce(const InstallationPaths &paths,

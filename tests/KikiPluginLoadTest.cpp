@@ -18,9 +18,11 @@ int main(int argc, char** argv)
 		std::cerr << "Cannot load plugin, Windows error " << GetLastError() << '\n';
 		return 1;
 	}
-	bool valid = !GetProcAddress(plugin, "KikiRuntimeProviderV1");
-	for (const char* symbol : {"KikiPluginLoad", "KikiPluginUnload", "KikiScorePolicyV1",
-	                           "KikiRomSetsV1", "KikiRomSetsV2", "KikiRomEditionV1", "KikiProfileZipV1"}) {
+	// Older Gadget versions use the score-policy marker to promise disposable editor saves.
+	bool valid = !GetProcAddress(plugin, "KikiRuntimeProviderV1") &&
+	             !GetProcAddress(plugin, "KikiScorePolicyV1");
+	for (const char* symbol : {"KikiPluginLoad", "KikiPluginUnload",
+	                           "KikiRomSetsV1", "KikiRomSetsV2", "KikiSelectedRomV1", "KikiProfileZipV1"}) {
 		if (!GetProcAddress(plugin, symbol)) {
 			std::cerr << "Missing plugin export: " << symbol << '\n';
 			valid = false;

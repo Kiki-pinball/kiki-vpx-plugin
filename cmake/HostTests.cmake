@@ -89,10 +89,6 @@
 	target_include_directories(kiki_score_eligibility_test PRIVATE src)
 	target_compile_options(kiki_score_eligibility_test PRIVATE -UNDEBUG)
 	add_test(NAME kiki_score_eligibility COMMAND kiki_score_eligibility_test)
-	add_executable(kiki_practice_state_test tests/KikiPracticeStateTest.cpp)
-	target_include_directories(kiki_practice_state_test PRIVATE src)
-	target_compile_options(kiki_practice_state_test PRIVATE -UNDEBUG)
-	add_test(NAME kiki_practice_state COMMAND kiki_practice_state_test)
 	if(WIN32)
 		find_program(KIKI_CSCRIPT cscript)
 		if(KIKI_CSCRIPT)
@@ -137,11 +133,6 @@
 	add_executable(kiki_public_selection_test tests/KikiPublicSelectionTest.cpp)
 	target_link_libraries(kiki_public_selection_test PRIVATE kiki_vpx)
 	add_test(NAME kiki_public_selection COMMAND kiki_public_selection_test)
-	add_executable(kiki_save_protection_test tests/KikiSaveProtectionTest.cpp)
-	target_include_directories(kiki_save_protection_test PRIVATE src "${sdk}")
-	target_compile_definitions(kiki_save_protection_test PRIVATE KIKI_HOST_BUILD_ID="${digest}" KIKI_HOST_LIBRARY_NAME="${library}")
-	target_compile_features(kiki_save_protection_test PRIVATE cxx_std_20)
-	add_test(NAME kiki_save_protection COMMAND kiki_save_protection_test)
 	# The runtime's own sources against a stand-in host that answers BUSY the way
 	# the runtime's lanes do; KIKI_HOST_BUILD binds the host calls to the test's
 	# definitions instead of the runtime library's imports.

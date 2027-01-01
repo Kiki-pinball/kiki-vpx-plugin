@@ -1,11 +1,11 @@
 // license:GPLv3+
 
 #include "KikiRuntime.h"
+#include "game_library/GameInstallation.h"
 
 #include "KikiCommon.h"
 #include "KikiDisplaySource.h"
 #include "KikiSetup.h"
-#include "KikiSaveProtection.h"
 #include "KikiLocalPlayer.h"
 
 #include <algorithm>
@@ -131,21 +131,15 @@ bool KikiRuntime::Start(const KikiRuntimeConfig& request, const ResolvedProfile&
 	KikiRuntimeConfig config = request;
 	config.systemId = profile.system_id;
 	if (m_session) {
-		// Only the same machine on the same installation, with the same protection, joins the running session.
+		// Only the same machine and installation can join the running session.
 		if (m_pumpRunning && config.systemId == m_config.systemId && config.profileId == m_config.profileId &&
 		    config.installationId == m_config.installationId && config.gamePath == m_config.gamePath &&
-		    config.sysrootPath == m_config.sysrootPath && config.statePath == m_originalStatePath &&
-		    config.protectEditorSaves == m_config.protectEditorSaves)
+		    config.sysrootPath == m_config.sysrootPath && config.statePath == m_config.statePath)
 			return true;
 		if (error) *error = "Stop the active table before opening another session";
 		return false;
 	}
-	if (UsesPreparedGame(profile) && config.protectEditorSaves) {
-		if (error) *error = kProtectedPreparedLaunchError;
-		return false;
-	}
 	m_capabilities = profile.capabilities;
-	m_originalStatePath = config.statePath;
 	/* A successful kiki_host_start leaves the machine running. Seeded before
 	 * the pump exists, so its first observation is never overwritten; a pump
 	 * that stops on a fault clears m_pumpRunning, which Running() also reads. */
@@ -163,28 +157,9 @@ bool KikiRuntime::Start(const KikiRuntimeConfig& request, const ResolvedProfile&
 			*error = "Kiki cannot represent the selected installation paths";
 		return false;
 	}
-	kiki::game_library::InstallationPaths normalizedInstallation;
-	if (!kiki::game_library::validateInstallationPaths(
-	        installation, &normalizedInstallation, error))
+	if (!kiki::game_library::initializeStateOnce(
+	        installation, kiki::game_library::ExistingStatePolicy::RequireIdentity, error))
 		return false;
-	installation = std::move(normalizedInstallation);
-	const auto existingStatePolicy =
-		kiki::game_library::ExistingStatePolicy::RequireIdentity;
-	if (!m_stateLease.acquire(installation.state, error) ||
-	    !kiki::game_library::initializeStateOnce(
-		    installation, existingStatePolicy, error)) {
-		m_practiceState.clear();
-		m_stateLease.release();
-		return false;
-	}
-	if (m_config.protectEditorSaves) {
-		if (!m_practiceState.prepare(installation.state, error)) {
-			m_practiceState.clear();
-			m_stateLease.release();return false;
-		}
-		const auto practicePath = m_practiceState.path().u8string();
-		m_config.statePath.assign(reinterpret_cast<const char*>(practicePath.data()), practicePath.size());
-	}
     auto options = HostRecord<kiki_host_options>();
     options.required_capabilities = KIKI_HOST_CAP_REALTIME_SWITCH | KIKI_HOST_CAP_CPU_FRAME |
                                     KIKI_HOST_CAP_AUDIO_S16 | KIKI_HOST_CAP_SIGNALS;
@@ -210,8 +185,6 @@ bool KikiRuntime::Start(const KikiRuntimeConfig& request, const ResolvedProfile&
     if (status) {
         if (error) *error = HostFailure(m_session, status);
         CloseHost(m_session);
-        m_practiceState.clear();
-        m_stateLease.release();
         return false;
     }
 	uint32_t displayWidth = 1920;
@@ -275,8 +248,6 @@ bool KikiRuntime::Start(const KikiRuntimeConfig& request, const ResolvedProfile&
 	} catch (const std::exception& exception) {
 		m_pumpRunning = false;
 		CloseHost(m_session);
-		m_practiceState.clear();
-		m_stateLease.release();
 		if (error)
 			*error = std::string("Unable to start the Kiki host pump: ") + exception.what();
 		return false;
@@ -354,8 +325,6 @@ void KikiRuntime::Stop()
 	m_audioEpochUs = 0;
 	m_audioSent = 0;
 	m_audioContinuity.Reset();
-	m_practiceState.clear();
-	m_stateLease.release();
 }
 
 bool KikiRuntime::Running() const

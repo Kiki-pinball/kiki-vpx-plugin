@@ -71,7 +71,7 @@ never infers readiness from attract animation or elapsed time.
 An empty `CpuBackend` in `[Plugin.Kiki]` selects `dynarmic` for SPIKE 2.
 Automatic selection and an explicit
 `dynarmic` setting use normal saves, score eligibility and Insider Connected
-settings. Editor-save protection still applies when requested.
+settings.
 
 Use the exact lowercase name in the table's own `.ini`. Restart the table
 after a change. The plugin checks the selected CPU before loading the ROM
@@ -509,7 +509,15 @@ are missing. See [source delivery](docs/SOURCE_DELIVERY.md) for matching sources
 [TARGET.md](TARGET.md) describes how Kiki maps onto the VPX plugin model and
 the constraints that mapping pins down.
 
-## Score eligibility and protected editor saves
+## Editor saves and score eligibility
+
+Editor play writes to the same saves as regular play. Adjustments and game
+progress persist when you close the editor. A modified ZIP selected in Gadget
+also uses the table's configured save location for the same machine and
+version. Renaming the ZIP does not change that location.
+
+SPIKE sessions can open the same save directory at the same time. Changes
+from one session can overwrite changes from another.
 
 On Windows and Linux, only an explicit `-play <table.vpx>` launch records IC score
 history or personal bests. Editor, bare-file and unknown launches do not;
@@ -521,16 +529,6 @@ VPX's table lock is not currently part of this decision. The staged VPX API
 exposes the table path and dimensions, but no live lock state. Reading a saved
 table's lock bit would not establish the state of the running table. Using
 the live lock as another eligibility signal requires a host API extension.
-
-`KIKI_PROTECT_EDITOR_SAVES=1` optionally gives an ineligible session a private
-copy of its ROM state. Set it in VPX's launch environment to opt in.
-The original stays leased while the copy is prepared and used. Shared
-score and achievement-history pointers are omitted from the copy, while the
-read-only player identity reference is retained. Symlinked/unsupported state
-fails preparation rather than falling back to real saves. Session saves,
-adjustments and achievements are discarded after shutdown. After a process
-crash a copy may remain under the state parent's `.kiki-practice/run` directory;
-it is never reused. A normal SPIKE 2 `-play` session uses its real state.
 
 ROM high-score resets should use the ROM's own operator menu. Do not delete
 whole NVRAM files to implement a score-only reset.

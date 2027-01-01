@@ -11,8 +11,6 @@
 
 #include <kiki/kiki_runtime.h>
 
-#include "game_library/GameInstallation.h"
-#include "KikiPracticeState.h"
 #include "KikiAudioContinuity.h"
 #include "KikiAudioQueue.h"
 #include "KikiDiagnostics.h"
@@ -89,7 +87,6 @@ struct KikiRuntimeConfig {
 	bool icOnline = false;
 	bool systemOptionEnabled = true;
 	bool recordScores = false;
-	bool protectEditorSaves = false;
 	bool showStartupMessages = true;
 	int coilMinPulseMs = 30;
 };
@@ -318,11 +315,7 @@ private:
     uint64_t m_capabilities = 0;
 	std::atomic<bool> m_systemReady { false };
 	KikiRuntimeConfig m_config;
-	// A practice session replaces m_config.statePath with a disposable copy.
-	std::string m_originalStatePath;
 	KikiRuntimeHost m_host;
-	kiki::game_library::StateLease m_stateLease;
-	PracticeState m_practiceState;
 	std::thread m_pump;
 	std::atomic<bool> m_pumpRunning { false };
 	/* The machine state the pump last observed (KIKI_HOST_*), seeded by Start.

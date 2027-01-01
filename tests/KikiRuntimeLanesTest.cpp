@@ -125,6 +125,7 @@ struct Fixture {
 	// How long the stand-in keeps the lane for each busy answer to a reload.
 	std::atomic<int> busyReloadMs{0};
 	std::thread::id scriptThread;
+	std::string openedState;
 	Scripted qr, startDiagnostics, eventQueue, probes, reload;
 	std::mutex mutex;
 	std::condition_variable changed;
@@ -289,6 +290,23 @@ void Start(Kiki::KikiRuntime& runtime, const Installation& installation)
 	Check(started, ("start: " + error).c_str());
 	if (!started)
 		std::exit(1);
+}
+
+void EditorAndPlayShareSaves(Installation installation)
+{
+	Kiki::KikiRuntime runtime;
+	installation.config.recordScores = false;
+	Start(runtime, installation);
+	Check(fixture.openedState == installation.config.statePath, "editor play uses installed saves");
+	Check(!fs::exists(installation.config.statePath + ".kiki.lock"), "no session lock beside the save folder");
+	std::ofstream(fs::path(fixture.openedState) / "data" / "adjustment") << "updated";
+	runtime.Stop();
+	installation.config.recordScores = true;
+	Start(runtime, installation);
+	std::string saved;
+	std::ifstream(fs::path(fixture.openedState) / "data" / "adjustment") >> saved;
+	Check(saved == "updated", "regular play retains adjustments made in the editor");
+	runtime.Stop();
 }
 
 // The script asks right after Run while the pump is inside its status call.
@@ -488,8 +506,9 @@ KIKI_HOST_API int32_t KIKI_HOST_CALL kiki_host_find_profile(const char*, const c
 	return KIKI_HOST_OK;
 }
 
-KIKI_HOST_API int32_t KIKI_HOST_CALL kiki_host_open(const kiki_host_options*, kiki_host_session** result)
+KIKI_HOST_API int32_t KIKI_HOST_CALL kiki_host_open(const kiki_host_options* options, kiki_host_session** result)
 {
+	fixture.openedState = options->state_path ? options->state_path : "";
 	fixture.lanes = 0;
 	fixture.phase = KIKI_HOST_OPENED;
 	*result = reinterpret_cast<kiki_host_session*>(&session);
@@ -684,6 +703,7 @@ int main()
 	IndependentOutputReaders();
 	fixture.scriptThread = std::this_thread::get_id();
 	const Installation installation = MakeInstallation();
+	EditorAndPlayShareSaves(installation);
 	RunningWhileThePumpObserves(installation);
 	FaultIsReportedPromptly(installation);
 	RestartIsStarting(installation);

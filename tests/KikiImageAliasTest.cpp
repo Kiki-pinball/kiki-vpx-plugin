@@ -85,20 +85,21 @@ int main(int argc, char** argv)
 		std::ofstream(file) << "test";
 		std::ofstream(otherFile) << "other";
 		const auto mod = bank / "bm66_114h_custom.zip";
-		const auto modState = bank / "states" / "batman_66-1.14.0";
+		std::ofstream(mod, std::ios::binary) << "PK\x03\x04";
 		_wputenv_s(L"KIKI_EDITION_TABLE", file.c_str());
 		_wputenv_s(L"KIKI_EDITION_PROFILE", L"BATMAN_66/1.14.0");
 		_wputenv_s(L"KIKI_EDITION_ROM", mod.c_str());
-		_wputenv_s(L"KIKI_EDITION_STATE", modState.c_str());
 		const auto selected = Kiki::SelectedRomEdition(file, settings.profileId);
-		Check(Path(selected.rom) == mod && Path(selected.state) == modState,
-			"selected ROM and save reach the matching table together");
-		Check(Kiki::SelectedRomEdition(otherFile, settings.profileId).rom.empty() &&
-			Kiki::SelectedRomEdition(file, "BATMAN_66/1.13.0").rom.empty(),
-			"other editor tables and profiles retain their own paths");
-		_wputenv_s(L"KIKI_EDITION_STATE", L"");
-		Check(Kiki::SelectedRomEdition(file, settings.profileId).rom.empty(),
-			"never apply a ROM override without its save");
+		Check(Path(selected) == mod, "modified ROM reaches the matching table");
+		auto modSettings = settings;
+		modSettings.game = modSettings.sysroot = selected.c_str();
+		modSettings.statesRoot = "Custom saves";
+		Check(Kiki::ResolveKikiAssetPaths(table, modSettings, &paths, &error) &&
+			Path(paths.game) == mod && Path(paths.state) == table / "Custom saves" / "batman_66-1.14.0",
+			"modified ROM uses the configured profile save directory");
+		Check(Kiki::SelectedRomEdition(otherFile, settings.profileId).empty() &&
+			Kiki::SelectedRomEdition(file, "BATMAN_66/1.13.0").empty(),
+			"other editor tables and profiles retain their own ROM");
 		_wputenv_s(L"KIKI_EDITION_TABLE", L"");
 		_wputenv_s(L"KIKI_EDITION_PROFILE", L"");
 		_wputenv_s(L"KIKI_EDITION_ROM", L"");
@@ -222,11 +223,10 @@ int main(int argc, char** argv)
 				Path(paths.game) == zip && Path(paths.sysroot) == fs::path(zip).concat(".kiki-system"),
 				"resolve the same pair when the table selects its ZIP explicitly");
 			InstallationPaths normalized;
-			StateLease lease;
 			Check(validateInstallationPaths({Path(paths.sysroot), fixture / "state", paths.installationId},
-					&normalized, &error) && lease.acquire(normalized.state, &error) &&
+					&normalized, &error) &&
 				initializeStateOnce(normalized, ExistingStatePolicy::RequireIdentity, &error),
-				"seed separate Kiki saves from the VPMU companion");
+				"seed Kiki saves from the VPMU companion");
 		}
 		const fs::path setTable = fixture / "set-table";
 		const fs::path setImages = setTable / "kiki" / "images";
