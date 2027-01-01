@@ -90,8 +90,8 @@ LoadKiki "DEADPOOL_LE/1.16.0"
 ```
 
 The installation ID is the lowercase profile with the slash replaced by a
-dash. The image and save folders default to `kiki/images` and `kiki/states`
-beside the table. Use `ImagesPath` and `StatesPath` to change either parent
+dash. For SPIKE 2, Kiki finds ZIPs in `pinmame/roms` beside the table.
+Existing images in `kiki/images` and saves in `kiki/states` remain in place. Use `ImagesPath` and `StatesPath` to change either parent
 folder. If neither is set, an existing table-relative `kiki/root` installation
 keeps its legacy layout.
 

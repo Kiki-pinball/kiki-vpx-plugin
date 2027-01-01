@@ -138,7 +138,7 @@ bool mainDisplayAnnounced = false;
 bool scriptContributed = false;
 
 MSGPI_STRING_VAL_SETTING(imagesPathProp, "ImagesPath", "Images root",
-   "Root containing versioned extracted images; defaults to <table>/kiki/images", true, "", 1024);
+   "Override the default table folders kiki/images and pinmame/roms", true, "", 1024);
 MSGPI_STRING_VAL_SETTING(statesPathProp, "StatesPath", "States root",
    "Root containing versioned writable state; defaults to <table>/kiki/states", true, "", 1024);
 MSGPI_STRING_VAL_SETTING(nodeLcdBankPathProp, "NodeLcdBankPath", "Node LCD frame bank",

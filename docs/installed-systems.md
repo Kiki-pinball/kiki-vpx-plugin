@@ -1,7 +1,7 @@
 # Selecting a SPIKE 2 game
 
-Put a compact VPMU SPIKE 2 ZIP or a full Kiki ZIP in `kiki/images/` beside
-the table. To use a shared ROM folder, set `ImagesPath` in `[Plugin.Kiki]`.
+Put the SPIKE 2 ZIP in `pinmame/roms/` beside the table. Existing compact
+and full sets in `kiki/images/` also work. To use a shared ROM folder, set `ImagesPath` in `[Plugin.Kiki]`.
 Keep the plugin and runtime from the same package together. Both use
 the ROM directly, including the system files in the ZIP.
 

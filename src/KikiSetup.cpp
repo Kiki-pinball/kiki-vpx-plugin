@@ -363,7 +363,7 @@ std::string FindSpike2Set(const fs::path& tableDirectory, const char* imagesRoot
 	std::error_code ec;
 	if (lower(PathToUtf8(root.extension())) == ".zip" && fs::is_regular_file(root, ec))
 		return PathToUtf8(root);
-	return PathToUtf8(findRomSet(root, gameName, profile, kiki::game_library::romSetProfile));
+	return PathToUtf8(findRomSet(root, gameName, profile, kiki::game_library::romSetProfile, tableDirectory));
 }
 
 bool ResolveKikiAssetPaths(

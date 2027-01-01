@@ -253,6 +253,19 @@ int main()
 			Path(paths.game) == setImages / "dpool_115h.zip" && paths.sysroot == paths.game,
 			"select a nearby release of the same model");
 		fs::remove(setImages / "dpool_115h.zip");
+		const auto pinRoms = setTable / "pinmame" / "roms";
+		fs::create_directories(pinRoms);
+		const auto localSet = pinRoms / "dpool_116h.zip";
+		std::ofstream(localSet, std::ios::binary) << "PK\x03\x04";
+		kiki::spike2::RomAssociation(localSet).remember("DEADPOOL_LE/1.16.0");
+		Check(Kiki::ResolveKikiAssetPaths(setTable, setSettings, &paths, &error) &&
+			Path(paths.game) == localSet && paths.sysroot == paths.game,
+			"load a table-local VPMU ZIP by profile");
+		Check(Path(Kiki::FindSpike2Set(setTable, nullptr, "dpool_116h", "")) == localSet &&
+			Path(Kiki::FindSpike2Set(setTable, "kiki/images", "dpool_116h", "")) == localSet &&
+			Kiki::FindSpike2Set(setTable, "custom", "dpool_116h", "").empty(),
+			"honor explicit ImagesPath while discovering table-local sets by default");
+		fs::remove(localSet);
 		const auto edition = setImages / "dpool_117h_music.zip";
 		std::ofstream(edition, std::ios::binary) << "PK\x03\x04";
 		kiki::spike2::RomAssociation(edition).remember("DEADPOOL_LE/1.16.0");
