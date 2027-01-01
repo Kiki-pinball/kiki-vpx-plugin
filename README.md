@@ -522,11 +522,12 @@ version. Renaming the ZIP does not change that location.
 SPIKE sessions can open the same save directory at the same time. Changes
 from one session can overwrite changes from another.
 
-On Windows and Linux, only an explicit `-play <table.vpx>` launch records IC score
-history or personal bests. Editor, bare-file and unknown launches do not;
-`-edit` overrides a conflicting `-play`. Other platform adapters currently
-leave eligibility off until they can attest their launch mode. This is a
-workflow safeguard for table testing, not anti-cheat attestation.
+Kiki IC accepts normal VPX play, including frontend launches, the table
+picker and bare table paths. No particular play switch is required.
+Explicit editor launches (`-Edit`, `-WinEdit`, `-LiveEdit`, `-PovEdit` or their
+slash forms) and Gadget Run ROM are for testing. They cannot sign in a Kiki IC
+player or sync results. VPX does not expose editor origin to plugins, so
+F5 in an editor opened without an editor switch can still record scores.
 
 VPX's table lock is not currently part of this decision. The staged VPX API
 exposes the table path and dimensions, but no live lock state. Reading a saved

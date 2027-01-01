@@ -357,7 +357,7 @@ std::string KikiRuntime::LogInActivePlayer(const char* uuid, bool online)
 	if (online && support != PlayerSupport::Connected)
 		return "This table supports local players only.";
 	if (!m_config.icOnline) return "Enable player login and restart the table.";
-	if (online && !m_config.recordScores) return "Testing only. Start a table in Play mode to use Kiki IC.";
+	if (online && !m_config.recordScores) return "Editor testing only. Start the table outside the editor to use Kiki IC.";
 	const auto payload = uuid ? std::string(uuid) : LocalPlayer::LoginPayload(PathFromUtf8(m_config.statePath.c_str()), m_config.playerUuid);
 	if (payload.empty()) return "Create or select a default player under Local players.";
 	return QueueQrScanLocked(payload, nullptr) ? "Login sent. Check the player on the game display."
