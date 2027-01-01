@@ -4,6 +4,7 @@
 #include "game_library/RomSetArchive.h"
 #include "game_library/RomSetNames.h"
 #include <kiki/kiki_rom_profiles.h>
+#include <kiki/kiki_save_paths.h>
 
 #include <cstring>
 #include <exception>
@@ -242,13 +243,9 @@ bool ResolveKikiAssetPathsUnchecked(
 	const fs::path defaultImagesRoot = kikiBase.empty()
 		? fs::path()
 		: kikiBase / "images";
-	const fs::path defaultStatesRoot = kikiBase.empty()
-		? fs::path()
-		: kikiBase / "states";
 	const fs::path imagesRoot = ResolvePath(
 		tableDirectory, settings.imagesRoot, defaultImagesRoot);
-	const fs::path statesRoot = ResolvePath(
-		tableDirectory, settings.statesRoot, defaultStatesRoot);
+	const auto statesRoot = kiki::saves::tableRoot(tableDirectory, PathFromUtf8(settings.statesRoot));
 	kiki::game_library::InstallationPaths libraryPaths;
 	if (!imagesRoot.empty() && !statesRoot.empty() &&
 	    !kiki::game_library::resolveInstallationPaths(

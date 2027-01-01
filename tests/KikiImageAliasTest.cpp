@@ -2,6 +2,7 @@
 // license:GPLv3+
 #include "KikiRomEdition.h"
 #include <kiki/kiki_rom_profiles.h>
+#include <kiki/kiki_save_paths.h>
 #include "KikiSetup.h"
 #include "game_library/GameInstallation.h"
 #ifdef KIKI_TEST_ADDITIONAL_PROFILES
@@ -131,7 +132,7 @@ int main()
 		const fs::path images = table / "kiki" / "images";
 		const fs::path canonical = images / "batman_66-1.14.0";
 		const fs::path alias = images / "batman-1.14.0";
-		const fs::path state = table / "kiki" / "states" / "batman_66-1.14.0";
+		const fs::path state = kiki::saves::root() / "batman_66-1.14.0";
 		Game(alias, "batman");
 		Check(Kiki::ResolveKikiAssetPaths(table, settings, &paths, &error),
 			"accept image-identity folder when canonical folder is absent");
@@ -223,7 +224,7 @@ int main()
 		Check(Kiki::ResolveKikiAssetPaths(setTable, setSettings, &paths, &error) &&
 			Path(paths.game) == setImages / "deadpool_le-1.16.0.zip" &&
 			Path(paths.sysroot) == setImages / "deadpool_le-1.16.0.zip" &&
-			Path(paths.state) == setTable / "kiki" / "states" / "deadpool_le-1.16.0" &&
+			Path(paths.state) == kiki::saves::root() / "deadpool_le-1.16.0" &&
 			paths.discoveredGameId == "deadpool_le" && paths.installationId == "deadpool_le-1.16.0",
 			"the profile ZIP takes precedence and keeps canonical state");
 		auto explicitSet = setSettings;
@@ -328,7 +329,7 @@ int main()
 			Check(Kiki::ResolveKikiAssetPaths(setTable, selected, &paths, &error) &&
 				Path(paths.game) == zip && Path(paths.sysroot) == zip &&
 				paths.installationId == id && paths.discoveredGameId == entry.game_dir_name_utf8 &&
-				Path(paths.state) == setTable / "kiki" / "states" / id,
+				Path(paths.state) == kiki::saves::root() / id,
 				"profile ZIP resolves to one game and its canonical state");
 			fs::remove(zip);
 		}

@@ -29,6 +29,7 @@
 #include "KikiSetup.h"
 #include "KikiRomEdition.h"
 #include <kiki/kiki_rom_profiles.h>
+#include <kiki/kiki_save_paths.h>
 #include "game_library/GameInstallation.h"
 #include "KikiTopper.h"
 #include "KikiVersion.h"
@@ -140,7 +141,7 @@ bool scriptContributed = false;
 MSGPI_STRING_VAL_SETTING(imagesPathProp, "ImagesPath", "Images root",
    "Override the default table folders kiki/images and pinmame/roms", true, "", 1024);
 MSGPI_STRING_VAL_SETTING(statesPathProp, "StatesPath", "States root",
-   "Root containing versioned writable state; defaults to <table>/kiki/states", true, "", 1024);
+   "Save folder for game revisions. Blank uses your shared Kiki saves.", true, "", 1024);
 MSGPI_STRING_VAL_SETTING(nodeLcdBankPathProp, "NodeLcdBankPath", "Node LCD frame bank",
    "Numbered PPM directory, absolute or relative to the table; empty = no explicit bank", true, "", 4096);
 MSGPI_STRING_VAL_SETTING(playerUuidProp, "PlayerUuid", "IC player UUID",
@@ -322,6 +323,11 @@ bool ResolveAssetPaths(KikiRuntimeConfig& config, const std::string& gameName,
 	config.profileId = resolved->get().profile_id;
 	config.gamePath = paths.game;
 	config.sysrootPath = paths.sysroot;
+	const auto state = PathFromUtf8(paths.state.c_str());
+	if (state.parent_path() == kiki::saves::root()) {
+		kiki::saves::importTable(tableDir, state);
+		kiki::saves::carryForward(state);
+	}
 	config.statePath = paths.state;
 	config.installationId = paths.installationId;
 	SetControllerInstallationId(paths.installationId);

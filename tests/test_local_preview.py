@@ -53,7 +53,7 @@ class LocalPreviewTest(unittest.TestCase):
         files = {name: b'staged' for name in (
             'tests/host_abi.py', 'generated/kiki_host_catalog.h', 'generated/kiki_profile_manifest_ids.inc',
             'generated/kiki_spike2_machines.inc', 'include/kiki/kiki_runtime.h', 'include/kiki/kiki_game_formats.h',
-            'include/kiki/kiki_rom_profiles.h',
+            'include/kiki/kiki_rom_profiles.h', 'include/kiki/kiki_save_paths.h',
             'include/host_api/tools.hpp', 'include/host_api/tools.inc', 'libkiki_runtime.dll.a')}
         files['generated/identity.txt'] = b'kiki_runtime\n' + BUILD_ID.encode() + b'\nA32\n3\n'
         files['generated/kiki_profile_pairs.inc'] = b''.join(b'    {"spike2", "G%d/1.0"},\n' % i for i in range(3))

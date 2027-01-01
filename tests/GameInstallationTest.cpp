@@ -1,4 +1,5 @@
 #include "game_library/GameInstallation.h"
+#include <kiki/kiki_save_paths.h>
 
 #include <chrono>
 #include <cstdio>
@@ -62,6 +63,37 @@ int main()
         ("kiki-game-installation-" + std::to_string(nonce));
     const fs::path images = fixture / "images";
     const fs::path states = fixture / "states";
+    {
+        namespace saves = kiki::saves;
+        const auto id = saves::installation("EXAMPLE_LE/1.9");
+        const auto first = fixture / "first" / id, second = fixture / "second" / id;
+        const auto shared = fixture / "shared" / id;
+        const auto players = fs::path("local_ic/player_data");
+        check(id == "example_le-1.9" && saves::tableRoot(first) == saves::tableRoot(second, "kiki/states") &&
+              saves::tableRoot(first, "my-saves") == first/"my-saves", "hosts share defaults and preserve custom roots");
+        for (const auto &old : {first, second}) {
+            fs::create_directories(old/"data");
+            fs::create_directories(old/players);
+            std::ofstream(old/".kiki-state-v1", std::ios::binary) << "format=1\ninstallation_id=" << id << "\n";
+        }
+        std::ofstream(first/players/"a") << "earlier";
+        std::ofstream(first/players/"b") << "second player";
+        std::ofstream(second/players/"a") << "latest";
+        fs::last_write_time(first/players/"a", fs::file_time_type::clock::now() - std::chrono::hours(2));
+        saves::adopt(first, shared);
+        saves::adopt(second, shared);
+        saves::adopt(second, shared);
+        check(readFile(shared/players/"a") == "latest" && readFile(shared/players/"b") == "second player",
+              "duplicate tables keep newest record and independent players");
+        const auto newer = shared.parent_path() / "example_le-1.10";
+        saves::carryForward(newer);
+        check(readFile(newer/players/"a") == "latest" && readFile(shared/players/"a") == "latest" &&
+              readFile(newer/".kiki-state-v1") == "format=1\ninstallation_id=example_le-1.10\n",
+              "upgrading across decimal version boundaries retains the old save");
+        const auto older = shared.parent_path() / "example_le-1.8";
+        saves::carryForward(older);
+        check(!fs::exists(older), "opening an older version does not import a newer save");
+    }
     std::error_code operationError;
 
     InstallationPaths paths;

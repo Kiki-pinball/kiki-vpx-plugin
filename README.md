@@ -91,7 +91,10 @@ LoadKiki "DEADPOOL_LE/1.16.0"
 
 The installation ID is the lowercase profile with the slash replaced by a
 dash. For SPIKE 2, Kiki finds ZIPs in `pinmame/roms` beside the table.
-Existing images in `kiki/images` and saves in `kiki/states` remain in place. Use `ImagesPath` and `StatesPath` to change either parent
+Existing images stay in `kiki/images`. By default the plugin shares saved
+progress with other Kiki hosts. On Windows the folder is
+`%LOCALAPPDATA%\Kiki\Saves\<installation-id>`. The first launch brings over
+existing table saves. Use `ImagesPath` and `StatesPath` to change either parent
 folder. If neither is set, an existing table-relative `kiki/root` installation
 keeps its legacy layout.
 
