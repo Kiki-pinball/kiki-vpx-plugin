@@ -14,7 +14,7 @@ from package_sources import checked_bundle_files, file_sha256, pinned_value, rea
 ROOT = Path(__file__).resolve().parents[1]
 # What this host takes from an SDK, as in CMakeLists.txt.
 LIBRARY, FRONTENDS = "kiki_runtime", "A32"
-DYNARMIC_PIN = "b88658cd0888531ccad9a7cd5ea9835c332c3f69"
+DYNARMIC_PIN = "13c4627305a0f1a317c99ce00e1cda8b4a78c24a"
 
 
 def source_state(path):
