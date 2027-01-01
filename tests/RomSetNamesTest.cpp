@@ -58,6 +58,12 @@ int main()
     check(RomAssociation(a).choose("OTHER/1.05.0") &&
           RomAssociation(a).selected == "OTHER/1.05.0" &&
           RomAssociation(b).detected == "SECOND/1.00.0", "independent per-ZIP choices");
+    unsigned inspected = 0;
+    const auto match = findRomSet(folder, {}, "FIRST/1.00.0", [&](const fs::path &) {
+        ++inspected;
+        return std::string{};
+    });
+    check(match == a && !inspected, "use remembered installations without reopening the ZIPs");
     fs::last_write_time(a, fs::last_write_time(a) + std::chrono::seconds(10));
     check(RomAssociation(a).detected.empty() && RomAssociation(a).selected == "OTHER/1.05.0",
           "replacement invalidates a guess but retains a deliberate choice");

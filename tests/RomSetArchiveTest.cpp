@@ -245,20 +245,23 @@ int main()
 
     // Give the game a misleading prefix and a version between two profiles.
     // No index, hash, or published filename is needed to resolve this ZIP.
-    std::string game(1024, '\0');
+    constexpr std::size_t chunk = 512 * 1024;
+    std::string game(240 + chunk + 64, '\0');
     game.replace(0, 6, "\x7f" "ELF\x01\x01");
     game[18] = 40;
     game[32] = 64;
     game[46] = 40;
     game[48] = 3;
     game[50] = 1;
-    game[104 + 16] = 200;
+    game[104 + 16] = static_cast<char>(200);
     game[104 + 20] = 16;
     game.replace(201, 7, ".rodata");
     game[144] = 1;
-    game[144 + 16] = 240;
+    game[144 + 16] = static_cast<char>(240);
     game[144 + 20] = 64;
-    game.replace(241, 12, "king_kong_le");
+    game[144 + 22] = 8;
+    // A compiler-merged directory straddles the end of the first read.
+    game.replace(240 + chunk - 13, 19, "prefix_king_kong_le");
     const auto mod = writeSet(fixture, "bm66_102h_music.zip", {{"game", game}});
     const auto resolve = [&] {
         const auto bytes = mod.u8string();
@@ -271,7 +274,8 @@ int main()
           "use the embedded game and nearest revision, then remember the choice");
     check(RomAssociation(mod).choose("KING_KONG_LE/0.97.0") &&
           resolve() == "KING_KONG_LE/0.97.0" &&
-          kiki::game_library::romSetProfile(mod) == "KING_KONG_LE/1.03.0",
+          kiki::spike2::findRomSet(mod.parent_path(), {}, "KING_KONG_LE/1.03.0",
+                                   kiki::game_library::romSetProfile) == mod,
           "an override changes execution but keeps the original installation");
     check(RomAssociation(mod).choose("MISSING/1.00.0") &&
           resolve() == "KING_KONG_LE/1.03.0", "ignore an unavailable override");

@@ -289,7 +289,7 @@ bool ResolveAssetPaths(KikiRuntimeConfig& config, const std::string& gameName,
 	if (!kiki::game_library::installationIdFromProfileId(saveProfile.c_str(), &installation, nullptr)) {
 		saveProfile = profile.profile_id;
 		// A manual execution override does not change the original save ID.
-		const kiki::spike2::RomAssociation association(std::filesystem::u8path(edition));
+		const kiki::spike2::RomAssociation association(PathFromUtf8(edition.c_str()));
 		if (!association.selected.empty() && !association.detected.empty() &&
 		    CompiledProfile(association.detected, "spike2"))
 			saveProfile = association.detected;
