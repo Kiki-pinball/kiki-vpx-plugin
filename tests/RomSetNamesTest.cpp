@@ -2,6 +2,7 @@
 #include "game_library/GameInstallation.h"
 #include <kiki/kiki_rom_profiles.h>
 
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <set>
@@ -43,6 +44,14 @@ int main()
               names.insert(stem).second && parseRomName(stem, &parsed) &&
               parsed.gameDirectory == inv.directory && parsed.version == row.game_version &&
               parsed.profileGame == lower(row.game_id), row.profile_id);
+        // The SDK menu must agree with the actual linked bindings, including
+        // revisions kept only for their cabinet data. No ZIP is needed.
+        const auto *machine = machineFor(inv.directory);
+        const auto resolved = Kiki::ResolvedProfile::ForRom(stem, {});
+        const bool runnable = resolved && std::string_view(resolved->get().profile_id) == row.profile_id;
+        const bool offered = machine && std::find(machine->profiles.begin(), machine->profiles.end(),
+            std::string_view(row.profile_id)) != machine->profiles.end();
+        check(offered == runnable, std::string("profile menu ") + row.profile_id);
     }
     check(!names.empty(), "SPIKE 2 profiles were checked");
     const auto folder = fs::temp_directory_path() / ("kiki-profile-names-" +
