@@ -2,6 +2,7 @@
 
 #include "game_library/RomSetArchive.h"
 
+#include <algorithm>
 #include <exception>
 #include <fstream>
 #include <iterator>
@@ -237,20 +238,25 @@ bool initializeNewState(const InstallationPaths &paths, std::string *error)
             *error = "Kiki state path must name a directory";
         return false;
     }
-    // A self-contained SPIKE ROM set packs its Stern root below root/. A
-    // PinMAME-builder set carries only part of it and is refused before
-    // anything is created.
+    // Compact SPIKE 2 sets have no writable defaults. Older archives
+    // retain their seeds and are copied just like extracted installations.
     const bool romSet = isRomSetFile(paths.image);
     RomSetArchive archive;
+    bool compact = false;
     if (romSet) {
-        if (!archive.open(paths.image, error))
-            return false;
-        for (const char *relative : kMutableNamespaces) {
-            if (!archive.hasDirectory(std::string("root/") + relative)) {
-                if (error)
-                    *error = "Kiki ROM set " + pathUtf8(paths.image.filename()) +
-                             " is missing root/" + relative +
-                             ". Use a complete matching ROM set or extracted system folder.";
+        if (!archive.open(paths.image, error)) return false;
+        const auto hasFile = [&](std::string_view name) {
+            return std::any_of(archive.members().begin(), archive.members().end(), [&](const auto &m) {
+                return m.path == name && m.kind == RomSetMember::Kind::File && m.size;
+            });
+        };
+        compact = hasFile("boot/zImage") && hasFile("root/lib/ld-linux.so.3") &&
+                  hasFile("game") && !archive.hasDirectory("root/data");
+        if (!compact) {
+            for (const char *relative : kMutableNamespaces) {
+                if (archive.hasDirectory(std::string("root/") + relative)) continue;
+                if (error) *error = "Kiki ROM set " + pathUtf8(paths.image.filename()) +
+                    " is missing root/" + relative;
                 return false;
             }
         }
@@ -263,8 +269,18 @@ bool initializeNewState(const InstallationPaths &paths, std::string *error)
         return false;
     }
 
-    // Another launch can be preparing the same save. Only clean up our
-    // own temporary directory, never a sibling's in-progress copy.
+    if (compact) {
+        for (const auto *name : kMutableNamespaces) {
+            fs::create_directories(paths.state / name, operationError);
+            if (operationError) {
+                if (error) *error = "Kiki could not initialize the save folder";
+                return false;
+            }
+        }
+        return writeMarker(paths.state, paths.id, error);
+    }
+
+    // Publish a copied save tree only after every seed has been written.
     fs::path staging;
     if (!createUniqueStagingDirectory(paths, &staging, error))
         return false;
@@ -438,8 +454,9 @@ bool validateInstallationPaths(const InstallationPaths &paths,
         InstallationPaths candidate = paths;
         candidate.image = fs::weakly_canonical(fs::absolute(paths.image));
         candidate.state = fs::weakly_canonical(fs::absolute(paths.state));
-        if (isPathWithin(candidate.state, candidate.image) ||
-            isPathWithin(candidate.image, candidate.state)) {
+        if (!fs::is_regular_file(candidate.image) &&
+            (isPathWithin(candidate.state, candidate.image) ||
+             isPathWithin(candidate.image, candidate.state))) {
             if (error)
                 *error = "Kiki image and writable state paths must not overlap";
             return false;

@@ -19,7 +19,7 @@ int SecondScreenSizeIndex();
 void SetProjectionControlsAvailable(bool available);
 void SetSecondScreenControlsAvailable(bool available);
 void SetFastFlippersControlsAvailable(bool available);
-bool StartGame(std::string* error);
+bool StartGame(std::string* error, std::string* activeProfile);
 void StopGame();
 
 /* The folder this plugin was loaded from; its assets and runtime libraries

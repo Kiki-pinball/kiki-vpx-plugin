@@ -108,16 +108,6 @@ constexpr uint64_t MAX_BUSY_RESTART_MS = 2000;
 
 KikiRuntime::~KikiRuntime() { Stop(); }
 
-bool KikiRuntime::Start(const KikiRuntimeConfig& config, const KikiRuntimeHost& host, std::string* error)
-{
-	const auto profile = ResolvedProfile::Find(config.profileId, config.systemId);
-	if (!profile) {
-		if (error) *error = "The selected runtime does not contain this machine profile";
-		return false;
-	}
-	return Start(config, *profile, host, error);
-}
-
 bool KikiRuntime::Start(const KikiRuntimeConfig& request, const ResolvedProfile& resolved,
 	const KikiRuntimeHost& host, std::string* error)
 {

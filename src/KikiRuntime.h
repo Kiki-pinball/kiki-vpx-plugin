@@ -119,7 +119,6 @@ class KikiRuntime final {
 public:
 	~KikiRuntime();
 
-	bool Start(const KikiRuntimeConfig& config, const KikiRuntimeHost& host, std::string* error);
 	// Starts with a profile the caller already looked up; the config must name that profile.
 	bool Start(const KikiRuntimeConfig& config, const ResolvedProfile& profile, const KikiRuntimeHost& host,
 		std::string* error);

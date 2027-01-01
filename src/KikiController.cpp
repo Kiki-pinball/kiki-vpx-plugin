@@ -85,8 +85,8 @@ public:
 	void SetProfileId(const std::string& id)
 	{
 		m_profileId = id;
+		m_switchProfile = id;
 		m_spikeProfile = UsesDirectLaunch(id);
-
 
 		SetControllerProfileId(id);
 	}
@@ -227,11 +227,12 @@ public:
 	void Run()
 	{
 		std::string error;
-		if (!StartGame(&error)) {
+		if (!StartGame(&error, &m_switchProfile)) {
 			LOGE("Kiki runtime start failed: " + error);
 			PSC_FAIL("Kiki runtime start failed: %s", error.c_str());
 			return;
 		}
+		m_spikeProfile = UsesDirectLaunch(m_switchProfile);
 		LogCabinetMap();
 	}
 	void Stop() { StopGame(); }
@@ -306,7 +307,7 @@ public:
 	 * "service_select", "flipper_left", ...), read from the machine profile's
 	 * role tags so a table never has to carry the numbers. Empty when the
 	 * profile has no switch in that role. Stern lookup is available when
-	 * ProfileId is set; native lookup requires a verified package after Run. */
+	 * ProfileId is known. Inferred profiles and native inventories resolve after Run. */
 	std::string CabinetSwitch(const std::string& role)
 	{
 		if (!m_spikeProfile) return Runtime().SystemCabinetSwitch(m_profileId, role);
@@ -366,7 +367,7 @@ private:
 		kiki_machine_switch_info_t info;
 		memset(&info, 0, sizeof(info));
 		info.struct_size = sizeof(info);
-		if (kiki_host_spike_switch_role(m_profileId.c_str(), role, &info, sizeof(info)) != KIKI_STATUS_OK ||
+		if (kiki_host_spike_switch_role(m_switchProfile.c_str(), role, &info, sizeof(info)) != KIKI_STATUS_OK ||
 		    !info.manual_id_utf8)
 			return {};
 		if (name)
@@ -392,6 +393,7 @@ private:
 
 	std::string m_gameName;
 	std::string m_profileId;
+	std::string m_switchProfile;
 	bool m_spikeProfile = false;
 
 	bool m_paused = false;

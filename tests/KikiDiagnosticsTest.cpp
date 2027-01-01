@@ -40,7 +40,7 @@ bool testProjectionAvailable = false, testSecondScreenAvailable = false;
 void SetProjectionControlsAvailable(bool value) { testProjectionAvailable = value; }
 void SetSecondScreenControlsAvailable(bool value) { testSecondScreenAvailable = value; }
 void SetFastFlippersControlsAvailable(bool) {}
-bool StartGame(std::string*) { Check(false, "diagnostics must not start a game"); return false; }
+bool StartGame(std::string*, std::string*) { Check(false, "diagnostics must not start a game"); return false; }
 void StopGame() { Runtime().Stop(); }
 int testPreview = -1;
 int TopperPreviewState() { return testPreview; }

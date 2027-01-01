@@ -286,7 +286,8 @@ void Start(Kiki::KikiRuntime& runtime, const Installation& installation)
 		delete chunk;
 	};
 	std::string error;
-	const bool started = runtime.Start(installation.config, host, &error);
+	const auto profile = Kiki::ResolvedProfile::Find(installation.config.profileId, installation.config.systemId);
+	const bool started = profile && runtime.Start(installation.config, *profile, host, &error);
 	Check(started, ("start: " + error).c_str());
 	if (!started)
 		std::exit(1);

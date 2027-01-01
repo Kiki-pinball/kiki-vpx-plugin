@@ -55,6 +55,12 @@ public:
         if (!p) return {};
         return ResolvedProfile(*p);
     }
+    static std::optional<ResolvedProfile> ForRom(const std::string& path, const std::string& hint) {
+        auto record = HostRecord<kiki_host_profile>();
+        if (!CompatibleHost() || kiki_host_spike_resolve_rom(path.c_str(), hint.c_str(), &record))
+            return {};
+        return ResolvedProfile(record);
+    }
     const kiki_host_profile& get() const { return m_profile; }
 private:
     explicit ResolvedProfile(const kiki_host_profile& profile) : m_profile(profile) {}

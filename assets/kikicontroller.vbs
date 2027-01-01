@@ -97,12 +97,12 @@ Sub KikiStartGame(ByVal showErrors)
 	If Not CBool(Controller.Running) Then Controller.Run
 	If Err.Number <> 0 Or Not CBool(Controller.Running) Then
 		If showErrors Then MsgBox "Kiki: " & KikiProfileId & " did not start." & vbNewLine & _
-			"Check that kiki/images/" & KikiGameName & " holds the extracted game image." & _
+			"Check the ROM set or extracted game in the configured images folder." & _
 			vbNewLine & Err.Description
 		Err.Clear
 	Else
 		KikiConnected = True
-		' Native inventories become available only after package verification.
+		' Inferred SPIKE 2 profiles and native inventories are available after Run.
 		' Resolve still-empty roles now, preserving every explicit table override.
 		KikiResolveCabinet
 	End If

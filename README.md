@@ -82,11 +82,11 @@ overrides to return to automatic selection.
 On Linux, `KIKI_CPU_BACKEND` can select a backend when the table setting is
 empty. The same session rules apply to explicit environment overrides.
 
-The table names its exact machine with a single ProfileId (see the
-[table author guide](docs/table-script.md)):
+An existing table can keep its `ProfileId`. For SPIKE 2 the table can also
+[select a ROM by name](docs/installed-systems.md). A typical script uses
 
 ```vbscript
-LoadKiki "GAME_LE/1.15.0"
+LoadKiki "DEADPOOL_LE/1.16.0"
 ```
 
 The installation ID is the lowercase profile with the slash replaced by a
@@ -106,14 +106,18 @@ of silently switching to another copy.
 4. The extracted folder named for the internal game directory and exact
    version. For instance, `BATMAN_66/1.14.0` accepts `images/batman-1.14.0/`
    when `images/batman_66-1.14.0/` is absent.
+5. For SPIKE 2, a matching modified set or a nearby version when the
+   requested installation is absent. Specify the set name when several
+   files are equally likely.
 
-A playable set is a stored (uncompressed), unencrypted ZIP. Put the prepared
-game directory's contents at the top level and its matching system under
-`root/`. A raw card download or a PinMAME archive without the system files
-cannot be used as a set. Extracted installations also work.
-Saves always use the installation ID, for example `states/deadpool_le-1.16.0/`.
-Let the runtime create a new save directory. The plugin leaves existing names,
-saves and controller identities intact.
+Keep compact VPMU SPIKE 2 sets zipped. A stored, unencrypted archive has
+`game` and assets at the top level, system libraries in `root/` and the
+kernel in `boot/zImage`. Kiki supplies the media and graphics interfaces.
+Full Kiki ZIPs and extracted installations still work. Gadget can prepare
+a compact set from a raw card.
+
+Saves follow the installation ID, for example `states/deadpool_le-1.16.0/`.
+Let Kiki create the save directory on first launch.
 
 Other VPX plugins see the controller as `kiki::<installation id>`. Serum keys
 its colorization on the id part: `serum/game_le-1.15.0/game_le-1.15.0.cROMc`

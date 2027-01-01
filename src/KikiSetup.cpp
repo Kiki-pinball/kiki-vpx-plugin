@@ -200,6 +200,14 @@ bool ResolveRomSet(const AssetPathSettings& settings, const fs::path& image,
 	    !(settings.gameFormats & KIKI_GAME_FORMAT_ROM_SET) ||
 	    !HasValue(info->game_dir_name_utf8) || !HasValue(info->game_version_utf8))
 		return true;
+	const auto root = image.parent_path();
+	if (info->platform == KIKI_RUNTIME_PLATFORM_SPIKE2_ARMHF &&
+	    kiki::spike2::lower(PathToUtf8(root.extension())) == ".zip" &&
+	    kiki::game_library::isRomSetFile(root)) {
+		*archive = root;
+		*gameId = info->game_dir_name_utf8;
+		return true;
+	}
 	// Preserve existing set names. Every profile also has a public name
 	// derived from its installation ID, including titles without a set stem.
 	std::string set;
@@ -225,49 +233,6 @@ bool ResolveRomSet(const AssetPathSettings& settings, const fs::path& image,
 		*gameId = info->game_dir_name_utf8;
 		break;
 	}
-	return true;
-}
-
-// Gadget keeps VPMU's game ZIP intact and projects the same system files
-// and kernel into a small sibling. Never mix different releases or allow
-// a stray sibling to override the full system in a native Kiki set.
-bool ResolveSetSystem(const fs::path& game, fs::path* system, std::string* error)
-{
-	using namespace kiki::game_library;
-	fs::path sibling = game;
-	sibling += ".kiki-system";
-	std::error_code ec;
-	const auto status = fs::symlink_status(sibling, ec);
-	if (status.type() == fs::file_type::not_found &&
-	    (!ec || ec == std::errc::no_such_file_or_directory)) return true;
-	RomSetArchive source, projection;
-	if (!source.open(game, error)) return false;
-	if (source.hasDirectory("root/games")) return true;
-	if (ec || !fs::is_regular_file(status)) {
-		if (error) *error = "Cannot read the VPMU system archive beside " + PathToUtf8(game);
-		return false;
-	}
-	if (!projection.open(sibling, error)) return false;
-	auto member = [](const RomSetArchive& set, const char* name) -> const RomSetMember* {
-		for (const auto& item : set.members())
-			if (item.path == name && item.kind == RomSetMember::Kind::File && item.size)
-				return &item;
-		return nullptr;
-	};
-	const auto matches = [&](const char* original, const char* projected) {
-		const auto a = member(source, original), b = member(projection, projected);
-		return a && b && a->size == b->size && a->crc32 == b->crc32;
-	};
-	if (!member(projection, "root/usr/lib/libEGL.so.1") ||
-	    !member(projection, "root/usr/lib/libasound.so.2") ||
-	    !member(projection, "root/usr/lib/gstreamer-0.10/libgstisomp4.so") ||
-	    !matches("game", "game") || !matches("boot/zImage", "root/mnt/boot/zImage") ||
-	    !matches("root/lib/ld-linux.so.3", "root/lib/ld-linux.so.3") ||
-	    !matches("root/lib/libc.so.6", "root/lib/libc.so.6")) {
-		if (error) *error = "The VPMU ROM and Kiki system archive do not match. Import the ZIP again.";
-		return false;
-	}
-	*system = sibling;
 	return true;
 }
 
@@ -327,6 +292,15 @@ bool ResolveKikiAssetPathsUnchecked(
 			return false;
 		if (romSet.empty() && !ResolveImageAlias(settings, imagesRoot, &libraryPaths.image, error))
 			return false;
+		if (romSet.empty() && (settings.gameFormats & KIKI_GAME_FORMAT_ROM_SET) &&
+		    settings.profileInfo && settings.profileInfo->platform == KIKI_RUNTIME_PLATFORM_SPIKE2_ARMHF &&
+		    !fs::exists(libraryPaths.image)) {
+			const auto selected = FindSpike2Set(tableDirectory, settings.imagesRoot, {}, settings.profileId);
+			if (!selected.empty()) {
+				romSet = PathFromUtf8(selected.c_str());
+				discoveredGameId = settings.profileInfo->game_dir_name_utf8;
+			}
+		}
 	}
 	const fs::path defaultSysroot = !romSet.empty()
 		? romSet
@@ -339,6 +313,10 @@ bool ResolveKikiAssetPathsUnchecked(
 	const fs::path state = ResolvePath(
 		tableDirectory, settings.state, defaultState);
 	fs::path game = ResolvePath(tableDirectory, settings.game, romSet);
+	if (!HasValue(settings.sysroot) && HasValue(settings.game) && kiki::game_library::isRomSetFile(game))
+		sysroot = game;
+	if (game.empty() && kiki::game_library::isRomSetFile(sysroot))
+		game = sysroot;
 	if (game.empty() && !sysroot.empty() &&
 	    !DiscoverGame(sysroot, &game, &discoveredGameId, error))
 		return false;
@@ -350,11 +328,9 @@ bool ResolveKikiAssetPathsUnchecked(
 				"kiki/root and kiki/state layout";
 		return false;
 	}
-	// This also covers a table INI explicitly selecting one ZIP for both paths.
-	// A separate explicit sysroot remains authoritative.
-	if (game == sysroot && !ResolveSetSystem(game, &sysroot, error)) return false;
 	std::error_code validationError;
-	const bool sysrootPresent = kiki::game_library::isRomSetFile(sysroot) ||
+	const bool sysrootPresent = (game == sysroot && !romSet.empty()) ||
+		kiki::game_library::isRomSetFile(sysroot) ||
 		(fs::is_directory(sysroot, validationError) && !validationError);
 	validationError.clear();
 	if (!sysrootPresent ||
@@ -387,6 +363,50 @@ fs::path PathFromUtf8(const char* value)
 	     *byte; byte++)
 		utf8.push_back(static_cast<char8_t>(*byte));
 	return fs::path(utf8);
+}
+
+std::string FindSpike2Set(const fs::path& tableDirectory, const char* imagesRoot,
+	const std::string& gameName, const std::string& profile)
+{
+	using namespace kiki::spike2;
+	if (!HasValue(imagesRoot) && tableDirectory.empty()) return {};
+	const auto root = ResolvePath(tableDirectory, imagesRoot, tableDirectory / "kiki" / "images");
+	std::error_code ec;
+	if (lower(PathToUtf8(root.extension())) == ".zip" && fs::is_regular_file(root, ec))
+		return PathToUtf8(root);
+	const auto wanted = baseName(gameName);
+	const auto slash = profile.find('/');
+	auto title = lower(profile.substr(0, slash));
+	auto version = slash == std::string::npos ? 0 : versionNumber(profile.substr(slash + 1));
+	SetName requested;
+	if (title.empty() && parseRomName(wanted, &requested)) {
+		title = requested.profileGame;
+		version = versionNumber(requested.version);
+	}
+	fs::path best;
+	unsigned distance = ~0u;
+	bool ambiguous = false;
+	for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+		const auto& file = it->path();
+		if (lower(PathToUtf8(file.extension())) != ".zip" || !it->is_regular_file(ec)) continue;
+		const auto stem = lower(PathToUtf8(file.stem()));
+		if (!wanted.empty() && stem == wanted) return PathToUtf8(file);
+		SetName parsed;
+		const bool named = parseRomName(stem, &parsed);
+		if (!title.empty() && named && title != parsed.profileGame && title != parsed.gameDirectory)
+			continue;
+		// Without a title, do not choose between several unrelated games.
+		const auto candidate = named && !title.empty() ? versionNumber(parsed.version) : 0;
+		const auto diff = candidate ? (version > candidate ? version - candidate : candidate - version) : ~0u;
+		if (best.empty() || diff < distance) {
+			best = file;
+			distance = diff;
+			ambiguous = false;
+		} else if (diff == distance) {
+			ambiguous = true;
+		}
+	}
+	return ambiguous ? std::string{} : PathToUtf8(best);
 }
 
 bool ResolveKikiAssetPaths(
@@ -453,26 +473,6 @@ std::string ResolveControllerGameId(
 	        controllerProfileId.c_str(), &derived, nullptr))
 		return derived;
 	return "kiki";
-}
-
-bool RuntimeDescriptorMatchesProfile(
-	const kiki_runtime_descriptor_t& descriptor,
-	const char* requestedProfileId)
-{
-	return requestedProfileId && requestedProfileId[0] &&
-		descriptor.abi_magic == KIKI_RUNTIME_ABI_MAGIC &&
-		descriptor.abi_version == KIKI_RUNTIME_ABI_VERSION &&
-		descriptor.descriptor_version == KIKI_RUNTIME_DESCRIPTOR_VERSION &&
-		descriptor.profile_selection ==
-			KIKI_RUNTIME_PROFILE_SELECTION_EXPLICIT &&
-		std::strcmp(descriptor.profile_id_utf8, requestedProfileId) == 0;
-}
-
-bool RuntimeSessionCanBeReused(
-	kiki_runtime_state_t state,
-	bool pumpRunning)
-{
-	return state == KIKI_RUNTIME_RUNNING && pumpRunning;
 }
 
 } // namespace Kiki

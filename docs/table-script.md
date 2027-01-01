@@ -36,7 +36,8 @@ the script to the running table script, so every table runs the loader that
 matches the plugin it is playing on. This needs a VPX build recent enough for
 plugins to contribute script.
 
-Keep the same script for a prepared Spike 2 ZIP and an extracted game.
+Keep the same script for a compact VPMU SPIKE 2 ZIP, a full Kiki ZIP or
+an extracted game. For modified sets, see [selecting a SPIKE 2 game](installed-systems.md).
 The [plugin configuration](../README.md#configuration) defines profile
 lookup, image precedence and the separate state folder.
 
@@ -208,8 +209,8 @@ captures are never included in the test suite or package.
 
 - Record the exact game, edition, ROM version and `ProfileId`, using the
   [SPIKE 2 profiles](https://github.com/Kiki-pinball/kiki/tree/main/systems/spike2/src/games/spike2).
-  Confirm that the runtime you will load includes that profile and that the
-  image matches it. Do not infer identity from a table filename.
+  For a modified set, record the profile selected at launch. Do not infer
+  identity from a table filename.
 - Record the source `.vpx` and optional same-named `.vbs`, their versions and
   hashes, the table object's actual name, and which script VPX will execute.
   Preserve the original; reconcile embedded and sidecar scripts at handoff.
@@ -257,7 +258,7 @@ timer handler into a port. Use the actual table name in place of `Table1`.
 | Script location | Required change |
 | --- | --- |
 | Bootstrap | Create `Kiki.Controller` once, before `LoadKiki`. Remove the old `controller.vbs` / machine-script load, `LoadVPM`, old controller creation and external emulator launch. The injected loader supplies `core.vbs` and `VPMKeys.vbs`. |
-| Options and identity | Set `UseSolenoids = 1`; choose one lamp owner (normally `UseLamps = 0`). Put `BallSize`, `BallMass` and other core options before `LoadKiki`, which evaluates them while loading core.vbs. Call `LoadKiki "<exact ProfileId>"` once. Preserve `cGameName` if used for table settings; it does not select the Kiki machine. |
+| Options and identity | Set `UseSolenoids = 1`; choose one lamp owner (normally `UseLamps = 0`). Put `BallSize`, `BallMass` and other core options before `LoadKiki`, which evaluates them while loading core.vbs. Call `LoadKiki` once with the profile or set name. Preserve `cGameName` if used for table settings; it does not select the Kiki machine. |
 | `_Init` | Replace `vpmInit Me` with `KikiInit Me`, replace old `Controller.Run` startup with `KikiStartGame True`, and check `Controller.Running` before machine-dependent setup. Prefer saved balls; initialize physical helpers and explicitly report occupied/rest contacts. Register verified flipper EOS once. |
 | `_KeyDown` / `_KeyUp` | Preserve local plunger, nudge and sound behavior; send both edges to `vpmKeyDown` / `vpmKeyUp`. Remove duplicate cabinet-switch writes. Handle explicit reset as described below. |
 | Switch events | Translate every old ROM number to the ledger's manual/service ID. Report both edges for held contacts; use `Controller.PulseSwitch` for momentary hits. Replace table calls to `vpmTimer.PulseSw`. |
@@ -568,7 +569,7 @@ select `Switch` or `SetSwitchById` according to the resolved ID.
 
 | Call | Purpose |
 | --- | --- |
-| `LoadKiki profileId` | Load core.vbs/VPMKeys.vbs, configure the global `Controller`, resolve cabinet switches. Call once after the bootstrap `CreateObject`. |
+| `LoadKiki profileId` | Load core.vbs/VPMKeys.vbs, configure the global `Controller`, resolve cabinet switches. Inferred profiles finish switch lookup after `Run`. Call once after the bootstrap `CreateObject`. |
 | `KikiInit table` | `vpmInit` for a Kiki table. Installs `_Paused`/`_UnPaused` handlers that set `Controller.Pause` and an `_Exit` that releases held cabinet switches and stops the machine (a table that defines any of them keeps its own), keeps `UseVPMModSol` working, hooks the loader's per-tick work into the poll timer, and takes over `vpmTimer` pacing from any `PulseTimer`. |
 | `KikiStartGame showErrors` | Boot the machine (idempotent). `showErrors=True` pops a message box if the plugin is disabled or the image is missing. Sets `KikiConnected`. |
 | `KikiRestartGame` | Stop/Run the machine and reset `vpmTimer` (bound to `keyReset`). The table must republish physical state and rearm scheduled work; see [restart handling](#3-add-the-script-or-merge-it-into-the-existing-handlers). |
@@ -941,7 +942,7 @@ The table may own these names:
 
 This is a **bootstrap template, not a playable table**. It requires a table
 object named `Table1` and one Timer item named `KikiTimer` (or the retained
-`PinMAMETimer`). Replace `REPLACE_WITH_EXACT_PROFILE_ID` with the exact supported ProfileId.
+`PinMAMETimer`). Replace `REPLACE_WITH_EXACT_PROFILE_ID` with the profile you tested or the SPIKE 2 set name.
 Add verified devices, callbacks and state synchronization from the workflow
 above; the snippets in the API reference use illustrative IDs, not a universal
 wiring map. Verify the sample ball size/mass and implement the physical-state

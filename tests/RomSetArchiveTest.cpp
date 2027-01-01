@@ -279,6 +279,7 @@ int main()
     {
         const fs::path builder = writeSet(fixture, "dpool_116h_pinmame.zip", {
             {"game", "\x7f" "ELF game", 0100755u},
+            {"root/lib/ld-linux.so.3", "loader"},
             {"root/lib/libc.so.6", "libc"},
             {"root/usr/local/spike/VERSION.txt", "SPIKE v2.7.0"},
             {"boot/zImage", "kernel"},
@@ -286,12 +287,18 @@ int main()
         const fs::path statesRoot = fixture / "builder-states";
         InstallationPaths paths{builder, statesRoot / "deadpool_le-1.16.0",
                                 "deadpool_le-1.16.0"};
-        check(!kiki::game_library::initializeStateOnce(
+        check(kiki::game_library::initializeStateOnce(
                   paths, ExistingStatePolicy::RequireIdentity, &error) &&
-                  error == "Kiki ROM set dpool_116h_pinmame.zip is missing root/data. "
-                           "Use a complete matching ROM set or extracted system folder." &&
-                  !fs::exists(statesRoot),
-              "a PinMAME-builder set is refused before anything is created");
+                  fs::is_directory(paths.state / "data") &&
+                  fs::is_directory(paths.state / "tmp") &&
+                  fs::is_directory(paths.state / "connectivity") &&
+                  fs::is_directory(paths.state / "var/tmp"),
+              "compact SPIKE 2 sets create empty saves without system companions");
+        std::ofstream(paths.state / "data/progress") << "keep";
+        check(kiki::game_library::initializeStateOnce(
+                  paths, ExistingStatePolicy::RequireIdentity, &error) &&
+                  fs::file_size(paths.state / "data/progress") == 4,
+              "reopening a compact set preserves progress");
     }
 
     {

@@ -28,6 +28,7 @@
 #include "KikiRuntime.h"
 #include "KikiSetup.h"
 #include "KikiRomEdition.h"
+#include "game_library/GameInstallation.h"
 #include "KikiTopper.h"
 #include "KikiVersion.h"
 #include "KikiScoreEligibility.h"
@@ -236,13 +237,8 @@ void RefreshControllerGameId()
 	RefreshControllerGameIdLocked();
 }
 
-std::string GetControllerProfileId()
-{
-	std::lock_guard<std::mutex> lock(controllerIdentityMutex);
-	return controllerProfileId;
-}
-
-bool ResolveAssetPaths(KikiRuntimeConfig& config, const kiki_host_profile& profile, std::string* error)
+bool ResolveAssetPaths(KikiRuntimeConfig& config, const std::string& gameName,
+	std::optional<ResolvedProfile>& resolved, std::string* error)
 {
 	std::filesystem::path tableDir, tableFile;
 	if (vpxApi) {
@@ -263,28 +259,61 @@ bool ResolveAssetPaths(KikiRuntimeConfig& config, const kiki_host_profile& profi
 	AssetPathSettings settings;
 	settings.imagesRoot = imagesPathProp_Val;
 	settings.statesRoot = statesPathProp_Val;
-	settings.profileId = config.profileId.c_str();
-	const auto edition = SelectedRomEdition(tableFile, config.profileId);
+	const bool spike2 = !resolved || std::string_view(resolved->get().system_id) == "spike2";
+	std::string installed;
+	auto edition = SelectedRomEdition(tableFile, config.profileId, spike2, &installed);
+	const bool infer = !resolved;
+	if (infer) {
+		if (edition.empty()) {
+			const auto slash = config.profileId.find('/');
+			const bool byProfile = slash != std::string::npos;
+			const auto& stem = byProfile || config.profileId.empty() ? gameName : config.profileId;
+			edition = FindSpike2Set(tableDir, settings.imagesRoot, stem, byProfile ? config.profileId : "");
+		}
+		if (edition.empty() || !(resolved = ResolvedProfile::ForRom(edition, config.profileId))) {
+			if (error) *error = "Kiki could not identify a game in the selected images folder";
+			return false;
+		}
+	}
+	const auto& profile = resolved->get();
+	auto inventory = HostRecord<kiki_host_inventory>();
+	if (kiki_host_get_inventory(profile.index, &inventory)) {
+		if (error) *error = "Kiki machine inventory unavailable";
+		return false;
+	}
+
+	// Keep a table's installation identity when a nearby profile runs its ROM.
+	std::string installation;
+	auto saveProfile = installed.empty() ? config.profileId : installed;
+	if (!kiki::game_library::installationIdFromProfileId(saveProfile.c_str(), &installation, nullptr)) {
+		saveProfile = profile.profile_id;
+		kiki::spike2::SetName set;
+		if (kiki::spike2::parseRomName(kiki::spike2::baseName(edition), &set))
+			saveProfile = saveProfile.substr(0, saveProfile.find('/') + 1) + set.version;
+	}
+	settings.profileId = saveProfile.c_str();
 	if (!edition.empty())
 		settings.game = settings.sysroot = edition.c_str();
-	auto inventory = HostRecord<kiki_host_inventory>();
-    if (kiki_host_get_inventory(profile.index, &inventory)) {
-        if (error) *error = "Kiki machine inventory unavailable";
-        return false;
-    }
-    kiki_machine_profile_info_t info{};
-    info.struct_size = sizeof(info);
-    info.profile_id_utf8 = profile.profile_id;
-    info.game_version_utf8 = profile.game_version;
-    info.game_dir_name_utf8 = inventory.directory;
-    settings.profileInfo = &info;
-    settings.gameFormats = profile.formats;
+	kiki_machine_profile_info_t info{};
+	info.struct_size = sizeof(info);
+	info.profile_id_utf8 = profile.profile_id;
+	info.game_version_utf8 = profile.game_version;
+	info.game_dir_name_utf8 = inventory.directory;
+	if (spike2) info.platform = KIKI_RUNTIME_PLATFORM_SPIKE2_ARMHF;
+	settings.profileInfo = &info;
+	settings.gameFormats = profile.formats;
 	AssetPaths paths;
 	if (!ResolveKikiAssetPaths(tableDir, settings, &paths, error))
 		return false;
 	if (!ResolveNodeLcdBankPath(tableDir, nodeLcdBankPathProp_Val,
 	        &config.nodeLcdBankPath, error))
 		return false;
+	if (!infer && spike2 && paths.game == paths.sysroot) {
+		auto selected = ResolvedProfile::ForRom(paths.game, config.profileId);
+		if (selected) resolved = selected;
+	}
+	config.systemId = resolved->get().system_id;
+	config.profileId = resolved->get().profile_id;
 	config.gamePath = paths.game;
 	config.sysrootPath = paths.sysroot;
 	config.statePath = paths.state;
@@ -362,27 +391,26 @@ std::string DebugRunDir(const KikiRuntimeConfig& config)
 
 bool BuildRuntimeConfig(KikiRuntimeConfig& config, std::optional<ResolvedProfile>& resolved, std::string* error)
 {
-	config.profileId = GetControllerProfileId();
+	std::string gameName;
+	{
+		std::lock_guard<std::mutex> lock(controllerIdentityMutex);
+		config.profileId = controllerProfileId;
+		gameName = controllerGameName;
+	}
 	config.showStartupMessages = showStartupMessagesProp_Val;
 	if (controlProp_Val) {
 		config.controlPort = static_cast<uint16_t>(atoi(controlPortProp_Val));
 		config.controlBindAddress = controlBindAddressProp_Val;
 	}
-	if (config.profileId.empty()) {
-		if (error)
-			*error = "Kiki ProfileId is required; the table must set "
-				"KikiController.ProfileId to the exact GAME/VERSION";
+	if (!CompatibleHost()) {
+		if (error) *error = "Kiki host build mismatch";
 		return false;
 	}
-    resolved = ResolvedProfile::Find(config.profileId);
-    if (!resolved) {
-        if (error) *error = CompatibleHost() ? "Unknown or ambiguous Kiki ProfileId" : "Kiki host build mismatch";
-        return false;
-    }
-    const kiki_host_profile* profile = &resolved->get();
-    config.systemId = profile->system_id;
-    const bool scoreEligible = ScoreEligibleLaunch();
-    if (UsesPreparedGame(*profile)) {
+	resolved = ResolvedProfile::Find(config.profileId);
+	const bool scoreEligible = ScoreEligibleLaunch();
+	if (resolved && UsesPreparedGame(resolved->get())) {
+		const auto* profile = &resolved->get();
+		config.systemId = profile->system_id;
         VPXTableInfo info{};
         if (vpxApi) vpxApi->GetTableInfo(&info);
         try {
@@ -397,8 +425,12 @@ bool BuildRuntimeConfig(KikiRuntimeConfig& config, std::optional<ResolvedProfile
             return false;
         }
     }
-	if (!ResolveAssetPaths(config, *profile, error))
+	try {
+		if (!ResolveAssetPaths(config, gameName, resolved, error)) return false;
+	} catch (const std::exception& e) {
+		if (error) *error = e.what();
 		return false;
+	}
 	config.playerUuid = playerUuidProp_Val;
 	config.runDir = DebugRunDir(config);
 	if (!ConfigureNodebusCapture(debugProp_Val)) {
@@ -934,7 +966,7 @@ void SetControllerProfileId(const std::string& profileId)
 	RefreshControllerGameIdLocked();
 }
 
-bool StartGame(std::string* error)
+bool StartGame(std::string* error, std::string* activeProfile)
 {
 	BuildDeviceDefs();
 	KikiRuntimeConfig config;
@@ -950,6 +982,7 @@ bool StartGame(std::string* error)
 	// Keep the resolved model that actually started, even if a script later
 	// edits the controller's requested profile before restarting the table.
 	const auto& active = profile->get();
+	*activeProfile = active.profile_id;
 	const auto support = PlayerSupportFor(active.system_id);
 	settingsUI.SetPlayerTable(support != PlayerSupport::Unavailable && active.game_id ? active.game_id : "",
 	                          support == PlayerSupport::LocalScores);

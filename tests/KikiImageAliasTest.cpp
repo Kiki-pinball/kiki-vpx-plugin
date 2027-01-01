@@ -42,15 +42,15 @@ static int ProfileInfo(uint32_t index, kiki_machine_profile_info_t* out) {
     auto row = Kiki::HostRecord<kiki_host_profile>();
     auto inv = Kiki::HostRecord<kiki_host_inventory>();
     if (kiki_host_profile_at(index, &row) || kiki_host_get_inventory(index, &inv)) return -1;
+    if (std::string_view(row.system_id) == "spike2") out->platform = KIKI_RUNTIME_PLATFORM_SPIKE2_ARMHF;
     out->profile_id_utf8 = row.profile_id;
     out->game_dir_name_utf8 = inv.directory;
     out->game_version_utf8 = row.game_version;
     return 0;
 }
 
-int main(int argc, char** argv)
+int main()
 {
-	if (argc != 1 && (argc != 3 || std::strcmp(argv[1], "--vpmu-fixture") != 0)) return 2;
 	const fs::path fixture = fs::temp_directory_path() /
 		("kiki-image-alias-" + std::to_string(
 			std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -97,7 +97,12 @@ int main(int argc, char** argv)
 		Check(Kiki::ResolveKikiAssetPaths(table, modSettings, &paths, &error) &&
 			Path(paths.game) == mod && Path(paths.state) == table / "Custom saves" / "batman_66-1.14.0",
 			"modified ROM uses the configured profile save directory");
-		Check(Kiki::SelectedRomEdition(otherFile, settings.profileId).empty() &&
+		std::string installed;
+		Check(Path(Kiki::SelectedRomEdition(file, "BATMAN_66/1.13.0", true, &installed)) == mod &&
+			installed == settings.profileId &&
+			Kiki::SelectedRomEdition(file, "TMNT_LE/1.59.0", true).empty() &&
+			Path(Kiki::SelectedRomEdition(file, "", true)) == mod &&
+			Kiki::SelectedRomEdition(otherFile, settings.profileId, true).empty() &&
 			Kiki::SelectedRomEdition(file, "BATMAN_66/1.13.0").empty(),
 			"other editor tables and profiles retain their own ROM");
 		_wputenv_s(L"KIKI_EDITION_TABLE", L"");
@@ -209,25 +214,6 @@ int main(int argc, char** argv)
 		setSettings.profileId = "DEADPOOL_LE/1.16.0";
 		setSettings.profileInfo = &deadpool;
 		setSettings.gameFormats = Kiki::CompiledProfile(deadpool.profile_id_utf8)->formats;
-		// Optional cross-product check using Gadget's --write-vpmu-fixture output.
-		if (argc == 3) {
-			using namespace kiki::game_library;
-			const auto tablePath = fs::absolute(Path(argv[2]));
-			const auto zip = tablePath / "kiki" / "images" / "dpool_116h.zip";
-			Check(Kiki::ResolveKikiAssetPaths(tablePath, setSettings, &paths, &error) &&
-				Path(paths.game) == zip && Path(paths.sysroot) == fs::path(zip).concat(".kiki-system"),
-				"pair the original VPMU ZIP with the matching Gadget system archive");
-			auto explicitSet = setSettings;
-			explicitSet.game = explicitSet.sysroot = "kiki/images/dpool_116h.zip";
-			Check(Kiki::ResolveKikiAssetPaths(tablePath, explicitSet, &paths, &error) &&
-				Path(paths.game) == zip && Path(paths.sysroot) == fs::path(zip).concat(".kiki-system"),
-				"resolve the same pair when the table selects its ZIP explicitly");
-			InstallationPaths normalized;
-			Check(validateInstallationPaths({Path(paths.sysroot), fixture / "state", paths.installationId},
-					&normalized, &error) &&
-				initializeStateOnce(normalized, ExistingStatePolicy::RequireIdentity, &error),
-				"seed Kiki saves from the VPMU companion");
-		}
 		const fs::path setTable = fixture / "set-table";
 		const fs::path setImages = setTable / "kiki" / "images";
 		fs::create_directories(setImages);
@@ -239,10 +225,15 @@ int main(int argc, char** argv)
 			Path(paths.state) == setTable / "kiki" / "states" / "deadpool_le-1.16.0" &&
 			paths.discoveredGameId == "deadpool_le" && paths.installationId == "deadpool_le-1.16.0",
 			"the established set name wins over a profile ZIP and keeps canonical state");
+		auto explicitSet = setSettings;
+		explicitSet.game = "kiki/images/dpool_116h.zip";
+		Check(Kiki::ResolveKikiAssetPaths(setTable, explicitSet, &paths, &error) &&
+			Path(paths.game) == setImages / "dpool_116h.zip" && paths.sysroot == paths.game,
+			"use the selected ZIP as the default system root");
 		const auto sibling = setImages / "dpool_116h.zip.kiki-system";
 		std::ofstream(sibling, std::ios::binary) << "broken";
-		Check(!Kiki::ResolveKikiAssetPaths(setTable, setSettings, &paths, &error),
-			"never launch with an unreadable VPMU companion");
+		Check(Kiki::ResolveKikiAssetPaths(setTable, setSettings, &paths, &error) &&
+			paths.game == paths.sysroot, "ignore obsolete system companions");
 		fs::remove(sibling);
 		auto extractedOnly = setSettings;
 		extractedOnly.gameFormats &= ~KIKI_GAME_FORMAT_ROM_SET;
@@ -256,9 +247,42 @@ int main(int argc, char** argv)
 		fs::remove(setImages / "dpool_116h.zip");
 		fs::remove(setImages / "deadpool_le-1.16.0.zip");
 		std::ofstream(setImages / "dpool_115h.zip", std::ios::binary) << "PK\x03\x04";
-		Check(!Kiki::ResolveKikiAssetPaths(setTable, setSettings, &paths, &error),
-			"never select another version's ROM set");
+		Check(Kiki::ResolveKikiAssetPaths(setTable, setSettings, &paths, &error) &&
+			Path(paths.game) == setImages / "dpool_115h.zip" && paths.sysroot == paths.game,
+			"select a nearby release of the same model");
 		fs::remove(setImages / "dpool_115h.zip");
+		const auto edition = setImages / "dpool_117h_music.zip";
+		std::ofstream(edition, std::ios::binary) << "PK\x03\x04";
+		Check(Path(Kiki::FindSpike2Set(setTable, nullptr, "", "")) == edition &&
+			Path(Kiki::FindSpike2Set(setTable, nullptr, "dpool_117h_music", "")) == edition,
+			"find a modified set without requiring ProfileId");
+		Check(Kiki::ResolveKikiAssetPaths(setTable, setSettings, &paths, &error) &&
+			Path(paths.game) == edition && paths.sysroot == paths.game,
+			"allow a single modified release without a stock ZIP");
+		const auto inferred = Kiki::ResolvedProfile::ForRom(paths.game, "");
+		Check(inferred && std::string_view(inferred->get().game_id) == "DEADPOOL_LE",
+			"select the runtime profile from a modified set name");
+		const auto other = setImages / "bm66_114h.zip";
+		std::ofstream(other, std::ios::binary) << "PK\x03\x04";
+		Check(Kiki::FindSpike2Set(setTable, nullptr, "", "").empty() &&
+			Path(Kiki::FindSpike2Set(setTable, nullptr, "bm66_114h", "")) == other,
+			"GameName selects the intended set in a shared folder");
+		auto direct = setSettings;
+		direct.imagesRoot = "kiki/images/dpool_117h_music.zip";
+		Check(Kiki::ResolveKikiAssetPaths(setTable, direct, &paths, &error) &&
+			Path(paths.game) == edition && paths.sysroot == paths.game,
+			"a direct ZIP path also works with a known profile");
+		Check(Path(Kiki::FindSpike2Set(setTable, nullptr, "dpool_116h", "")) == edition,
+			"a set hint prefers a nearby version of the same game");
+		fs::remove(edition);
+		const auto legacy = setImages / "deadpool_le-1.19.0.zip";
+		std::ofstream(legacy, std::ios::binary) << "PK\x03\x04";
+		Check(Path(Kiki::FindSpike2Set(setTable, nullptr, "", "DEADPOOL_LE/1.16.0")) == legacy,
+			"recognize older installation names in a shared folder");
+		fs::remove(legacy);
+		Check(Kiki::FindSpike2Set(setTable, nullptr, "dpool_116h", "").empty(),
+			"a known set hint does not select an unrelated title");
+		fs::remove(other);
 
 		// Use actual runtime profiles, including titles where game_dir_name
 		// differs from the table's ProfileId. Archive contents are tested by
@@ -308,8 +332,8 @@ int main(int argc, char** argv)
 			setSettings.profileInfo = &entry;
 			setSettings.gameFormats = KIKI_HOST_ROM_SET | KIKI_HOST_EXTRACTED;
 			std::ofstream(setImages / (prefix + otherVersion + ".zip"), std::ios::binary) << "PK\x03\x04";
-			Check(!Kiki::ResolveKikiAssetPaths(setTable, setSettings, &paths, &error),
-				"ignore a different profile version");
+			Check(Kiki::ResolveKikiAssetPaths(setTable, setSettings, &paths, &error) ==
+				(platform == KIKI_RUNTIME_PLATFORM_SPIKE2_ARMHF), "version fallback applies to SPIKE 2");
 			Game(extracted, directory);
 			std::ofstream(zip, std::ios::binary) << "broken";
 			Check(!Kiki::ResolveKikiAssetPaths(setTable, setSettings, &paths, &error),
