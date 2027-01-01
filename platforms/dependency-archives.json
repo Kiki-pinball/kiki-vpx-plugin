@@ -9,9 +9,9 @@
     "sha256": "293048b4f49e0853f2e13394ef3d57d55da7733340e51407e38d826b8ab5a200",
     "format": "tar"
   },
-  "vpinball-01908a0fbcfed59c40bb37f69bade2c36c857fe0.tar.gz": {
-    "url": "https://github.com/vpinball/vpinball/archive/01908a0fbcfed59c40bb37f69bade2c36c857fe0.tar.gz",
-    "sha256": "702f27e55e60442b08ca5b453b026dc42878af4f4397ecd291b72ef475fdf95b",
+  "vpinball-36d0ac1ab5a093f50f62c1acc082d6099fa3d3f6.tar.gz": {
+    "url": "https://github.com/vpinball/vpinball/archive/36d0ac1ab5a093f50f62c1acc082d6099fa3d3f6.tar.gz",
+    "sha256": "94d3c540a19125a76b3efbd7ecf2e77a8215e4058aa1b24313d8f23c919d99c0",
     "format": "tar"
   }
 }

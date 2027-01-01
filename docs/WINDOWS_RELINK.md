@@ -6,7 +6,8 @@ matching FFmpeg static archives. This is the Windows x64 MinGW GCC / Ninja
 Release path; other generators, compilers and unrecognized link options fail
 explicitly.
 
-For a coordinated Windows build, extract `Kiki-Dependencies.zip` and open
+For a coordinated Windows build, extract the matching developer archive
+linked from the release notes (`kiki-developer-sources-<tag>.zip`) and open
 its `relink/` directory. It contains `runtime/` and `plugin/`. Skip to
 [Relink after moving a kit](#relink-after-moving-a-kit). Use the exact
 revisions recorded in the release when rebuilding from source.

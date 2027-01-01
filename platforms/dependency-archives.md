@@ -16,11 +16,11 @@ script fails before it can copy that directory into the staged package.
 
 ## Current VPX archive
 
-`VPINBALL_SHA` in [config.sh](config.sh) selects [VPX 10.9.0 Beta 2, revision 7328](https://github.com/vpinball/vpinball/releases/tag/v10.9.0-7328-01908a0fb)
-at `01908a0fbcfed59c40bb37f69bade2c36c857fe0`.
+`VPINBALL_SHA` in [config.sh](config.sh) selects [VPX 10.9.0, revision 7564](https://github.com/vpinball/vpinball/commit/36d0ac1ab5a093f50f62c1acc082d6099fa3d3f6)
+at `36d0ac1ab5a093f50f62c1acc082d6099fa3d3f6`.
 The [archive manifest](dependency-archives.json) pins the source archive URL and
-SHA-256 `702f27e55e60442b08ca5b453b026dc42878af4f4397ecd291b72ef475fdf95b`,
-measured over the 76,175,628-byte GitHub archive. The Windows binary ZIP has its own digest.
+SHA-256 `94d3c540a19125a76b3efbd7ecf2e77a8215e4058aa1b24313d8f23c919d99c0`,
+measured over the 75,869,893-byte GitHub archive. The Windows binary ZIP has its own digest.
 The older VPX observation below applies only to its recorded revision.
 
 ## Archive observations from 2026-10-26

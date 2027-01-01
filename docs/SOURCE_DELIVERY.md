@@ -8,7 +8,9 @@ their license.
 
 Keep the component notices with the binaries. The Windows release workflow
 includes the FFmpeg source and configuration, patched emulator build inputs
-and both [Windows relink kits](WINDOWS_RELINK.md) in `Kiki-Dependencies.zip`.
+and both [Windows relink kits](WINDOWS_RELINK.md) in the
+[developer archive](https://github.com/Kiki-pinball/kiki/releases/tag/developer-files)
+named `kiki-developer-sources-<tag>.zip`.
 Check the matching emulator's [third-party review](https://github.com/Kiki-pinball/kiki/blob/main/runtime/THIRD_PARTY_COMPONENTS.md)
 and resolve all outstanding redistribution questions before publishing.
 
