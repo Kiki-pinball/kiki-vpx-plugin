@@ -903,14 +903,40 @@ Shared event-number convention across Kiki tables:
 108 Auto Plunger (pulse)     109+ table-specific ejects / mechs
 ```
 
-### Backglass (.directb2s)
+### Backglass (.directb2s and .B2SPro)
 
-A printed backglass still works next to the emulated machine (it comes from
-vpinball's own B2S plugin, independent of Kiki). `LoadKiki` opens it: name the
-file after the table (`mytable.directb2s` beside `mytable.vpx`), or after the
-table's folder. No name constant or extra call is needed; a table that still
-calls `KikiStartBackglass` or defines `B2ScGameName` gets a warning in the VPX
-log saying so.
+`LoadKiki` opens `B2S.Server`. Name the backglass after the table or its
+folder, for example `mytable.B2SPro` beside `mytable.vpx`. No script changes
+are needed. Old calls to `KikiStartBackglass` and definitions of
+`B2ScGameName` produce a warning in the VPX log.
+
+For Pro files, install the [B2S Pro plugin](https://github.com/KWildman69/B2S-Pro-Plugin/releases)
+in VPX. On Windows, launching a Kiki table with its Pro backglass through
+Gadget registers the bridge and selects the renderer for that table.
+DirectB2S files can still use the standard VPX B2S renderer.
+
+For setup without Gadget, create `plugins/kikib2s/plugin.cfg` beside the
+`kiki` plugin folder. Copy the library filename from the installed Kiki
+plugin's `[libraries]` entry, keeping the relative path to that folder.
+For example, the Public Windows edition uses
+
+```ini
+[configuration]
+id = "KikiB2S"
+name = "Kiki B2S Pro bridge"
+
+[libraries]
+windows.x64 = "../kiki/kiki-plugin.dll"
+```
+
+Enable Kiki, KikiB2S and B2SPro for the table. Disable B2S and B2SLegacy
+so only one plugin registers `B2S.Server`.
+
+In the Designer, use the Kiki table's device numbers for lamp, solenoid,
+GI and switch triggers. The bridge shares the live state of those devices.
+It has no ROM name of its own and emits no DOF events. Short pulses between
+renderer samples can be missed. Mechanical reel positions and segment
+scores are outside these four groups.
 
 ### Sound helpers
 

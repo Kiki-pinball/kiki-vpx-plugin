@@ -1,3 +1,5 @@
 EXPORTS
     KikiPluginLoad
     KikiPluginUnload
+    KikiB2SPluginLoad
+    KikiB2SPluginUnload

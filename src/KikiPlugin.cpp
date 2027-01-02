@@ -19,6 +19,7 @@
 #include <kiki/kiki_runtime.h>
 
 #include "KikiCommon.h"
+#include "KikiB2SBridge.h"
 #include "KikiDebug.h"
 #include "KikiRunDirectory.h"
 #include "KikiDiagnosticIdentity.h"
@@ -119,6 +120,7 @@ std::unique_ptr<CtrlItemProvider<ControllerDef>> controllerProvider;
 std::unique_ptr<CtrlItemProvider<StateSrcId>> stateProvider;
 std::unique_ptr<CtrlItemProvider<DisplaySrcId>> displayProvider;
 std::unique_ptr<CtrlItemProvider<AudioSrcId>> audioProvider;
+std::unique_ptr<B2SBridge> b2sBridge;
 std::mutex controllerIdentityMutex;
 std::string controllerInstallationId;
 std::string controllerGameName;
@@ -390,7 +392,7 @@ std::string DebugRunDir(const KikiRuntimeConfig& config)
 	if (table.path && table.path[0]) {
 		auto path = PathFromUtf8(table.path);
 		WriteDiagnosticFileIdentity(metadata, "table", path, debugProp_Val);
-		for (const char* extension : { ".ini", ".scv", ".nix", ".directb2s" }) {
+		for (const char* extension : { ".ini", ".scv", ".nix", ".directb2s", ".b2spro" }) {
 			path.replace_extension(extension);
 			WriteDiagnosticFileIdentity(metadata, extension + 1, path, debugProp_Val);
 		}
@@ -709,6 +711,12 @@ void AnnounceDisplayRegions(uint32_t source)
 	}
 }
 
+void AnnounceBackglass()
+{
+	if (b2sBridge && gameAnnounced && !stateProvider->GetItems().empty())
+		b2sBridge->Announce(switchDefs, lampDefs, runtime.LampCount(), giDefs, coilDefs);
+}
+
 void AnnounceGame()
 {
 	if (gameAnnounced.exchange(true))
@@ -744,6 +752,7 @@ void AnnounceGame()
 			.name = "Coils",
 			.nStates = static_cast<unsigned int>(coilDefs.size()),
 			.stateDefs = coilDefs.data() } });
+	AnnounceBackglass();
 	audioProvider->SetItem({
 		.id = { { endpointId, AUDIO_RES_ID } },
 		.name = "Kiki",
@@ -757,6 +766,7 @@ void RetractGame()
 {
 	if (!gameAnnounced.exchange(false))
 		return;
+	if (b2sBridge) b2sBridge->Retract();
 	controllerProvider->ClearItems();
 	displayProvider->ClearItems();
 	regionContexts.clear();
@@ -1027,6 +1037,20 @@ void StopGame()
 } // namespace Kiki
 
 using namespace Kiki;
+
+MSGPI_EXPORT void MSGPIAPI KikiB2SPluginLoad(const uint32_t id, const MsgPluginAPI* api)
+{
+#ifdef _WIN32
+	if (!SupportedWindowsHost()) return;
+#endif
+	b2sBridge = std::make_unique<B2SBridge>(api, id);
+	AnnounceBackglass();
+}
+
+MSGPI_EXPORT void MSGPIAPI KikiB2SPluginUnload()
+{
+	b2sBridge.reset();
+}
 
 MSGPI_EXPORT void MSGPIAPI KikiPluginLoad(const uint32_t sessionId, const MsgPluginAPI* api)
 {

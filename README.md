@@ -186,7 +186,7 @@ atomically. Existing `<base>/run` logs are preserved.
 backend (`default` when `CpuBackend` is empty), plugin revision, process ID and
 start time. Ordinary launches record `not_computed_at_launch` in the hash fields.
 On Windows, `Debug=1` also hashes the host, plugin, runtime, table, INI, SCV,
-NIX and DirectB2S files. Missing files then report `unavailable`.
+NIX, DirectB2S and B2S Pro files. Missing files then report `unavailable`.
 Basic runtime diagnostic history is independent of verbose
 Nodebus recording. MinGW builds retain source-line symbols in the optimized
 plugin. Keep the exact binaries when retaining a crash dump; a source revision
@@ -383,6 +383,13 @@ Kiki reports lamps, GI and coils as 0..255 levels, the range VPinMAME's
 controller reports, so a table carried over from it needs no rescaling. The
 plugin's CTLPI state sources publish the same outputs as `CTLPI_STATE_FORMAT_FLOAT`
 values normalized to 0..1.
+
+## B2S Pro
+
+The optional [B2S Pro bridge](docs/table-script.md#backglass-directb2s-and-b2spro)
+exposes Kiki's live switch, lamp, GI and coil states to the stock VPX
+B2S Pro renderer. It uses a second endpoint in the same plugin module.
+The main controller keeps its Kiki game ID.
 
 ## DOF
 
